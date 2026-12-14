@@ -3,7 +3,7 @@
     python tools/exl3_pack.py --exl3 <exllamav3 quant dir> --base <native pack> --out <new pack>
 
 Only the routed experts change: the base pack (tools/iq_pack.py) supplies everything else - dense.bin, index.txt,
-conversions.json and the tokenizer are linked from it, and the engine still runs its GGUF (--native) for the dense
+conversions.json, compat-bf16.json and the tokenizer are linked from it, and the engine still runs its GGUF (--native) for the dense
 weights and the router.  The experts come from the EXL3 quant (turboderp's Qwen3.8-Flash-Next-exl3, mul1 codebook)
 and go to experts.bin, one blob per (layer, expert), three roles back to back:
 
@@ -98,7 +98,15 @@ def main() -> int:
     a = ap.parse_args()
 
     cfg = json.loads((a.exl3 / "config.json").read_text())
-    q = cfg.get("quantization_config", {})
+    # some checkpoints keep the quantization config in a standalone quantization_config.json instead of nesting it in config.json
+    qc = a.exl3 / "quantization_config.json"
+    if qc.exists():
+        try:
+            q = json.loads(qc.read_text())
+        except json.JSONDecodeError as e:
+            raise SystemExit("%s is not valid JSON: %s" % (qc, e))
+    else:
+        q = cfg.get("quantization_config", {})
     if q.get("quant_method") != "exl3" or q.get("codebook") != "mul1":
         raise SystemExit("%s is not an EXL3 mul1 quant" % a.exl3)
     tc = cfg.get("text_config", cfg)
@@ -117,7 +125,7 @@ def main() -> int:
     want = set(range(n_layers)) if not a.layers else {int(x) for x in a.layers.split(",")}
 
     a.out.mkdir(parents=True, exist_ok=True)
-    for name in ("dense.bin", "index.txt", "conversions.json", "tokenizer"):
+    for name in ("dense.bin", "index.txt", "conversions.json", "compat-bf16.json", "tokenizer"):
         src, dst = (a.base / name).resolve(), a.out / name
         if src.exists() and not dst.exists():
             os.symlink(src, dst)
