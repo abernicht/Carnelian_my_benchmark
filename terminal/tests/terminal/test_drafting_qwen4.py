@@ -101,12 +101,23 @@ class Qwen4Dflash2PinAndOfferTests(unittest.TestCase):
                 self.assertEqual(sup_s.level, expected_level, arch)
                 self.assertEqual(sup_g.level, expected_level, arch)
 
-            # Pre-Turing NVIDIA (V100 sm_70) and non-NVIDIA backends are never offered
-            for be, arch in (("cuda", "sm_70"), ("cuda", "sm_61"), ("hip", "gfx1100"), ("hip", "gfx1201"), ("hip", "gfx1151"), ("metal", "apple"), ("sycl", "arc_a")):
+            # Pre-Turing NVIDIA (V100 sm_70) and non-CUDA/non-HIP backends are never offered;
+            # AMD HIP is offered for GGUF builds with a capable `strata` binary, not `.strata` tiers (`strata-q4-lite`).
+            for be, arch in (("cuda", "sm_70"), ("cuda", "sm_61"), ("metal", "apple"), ("sycl", "arc_a")):
                 self.assertFalse(drafting.qwen4_hardware_support(be, [arch], "qwen4-35b-a3b-compact", engine=q4_new, strata_tier=True).can_run, (be, arch))
                 self.assertFalse(drafting.qwen4_hardware_support(be, [arch], "qwen4-35b-a3b-ud-q4_k_xl", engine=gguf_new, strata_tier=False).can_run, (be, arch))
-                self.assertFalse(qwen4_family.dflash2_ready("Compact", be, [arch]), (be, arch))
-                self.assertFalse(qwen4_family.dflash2_ready("UD-Q4_K_XL", be, [arch]), (be, arch))
+                self.assertFalse(qwen4_family.dflash2_ready("Compact", be, [arch], components=root / "none"), (be, arch))
+                self.assertFalse(qwen4_family.dflash2_ready("UD-Q4_K_XL", be, [arch], components=root / "none"), (be, arch))
+
+            for arch in ("gfx1100", "gfx1201", "gfx1151"):
+                self.assertFalse(drafting.qwen4_hardware_support("hip", [arch], "qwen4-35b-a3b-compact", engine=q4_new, strata_tier=True).can_run, arch)
+                self.assertFalse(qwen4_family.dflash2_ready("Compact", "hip", [arch], components=root / "none"), arch)
+                sup_hip = drafting.qwen4_hardware_support("hip", [arch], "qwen4-35b-a3b-ud-q4_k_xl", engine=gguf_new, strata_tier=False)
+                self.assertTrue(sup_hip.can_run, arch)
+                self.assertEqual(sup_hip.level, "tested" if arch == "gfx1100" else "untested", arch)
+                self.assertTrue(qwen4_family.dflash2_ready("UD-Q4_K_XL", "hip", [arch], components=root / "none"), arch)
+                self.assertTrue(qwen4_family.dflash2_ready("GSQ-RCO-IQ3_S", "hip", [arch], components=root / "none"), arch)
+                self.assertFalse(drafting.qwen4_hardware_support("hip", [arch], "qwen4-35b-a3b-ud-q4_k_xl", engine=gguf_old, strata_tier=False).can_run, arch)
 
             # Capable hardware with older binaries lacking Qwen4 DFlash2 capability -> not offered
             self.assertFalse(drafting.qwen4_hardware_support("cuda", ["sm_120"], "qwen4-35b-a3b-compact", engine=q4_old, strata_tier=True).can_run)
@@ -346,6 +357,113 @@ class Qwen4Dflash2ServerArgvTests(unittest.TestCase):
             self.assertIn("--mtp", argv_s_miss)
             self.assertNotIn("--draft", argv_g_miss)
             self.assertIn("--mtp", argv_g_miss)
+
+    def test_hip_gguf_allows_dflash2_and_preserves_agent_setup_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            pack_df2 = _seed_qwen4_selq4_pack(data_dir)
+            gguf_exe = _write_fake_gguf_exe(root / "hip_new", with_qwen4_df2=True)
+            gguf_old = _write_fake_gguf_exe(root / "hip_old", with_qwen4_df2=False)
+            q4_hip = _write_fake_q4lite_exe(root / "hip_q4", with_dflash2=False)
+
+            m_dir = data_dir / "models" / "qwen4-35b-a3b"
+            m_dir.mkdir(parents=True, exist_ok=True)
+            mtp_rt = m_dir / "mtp-rt"
+            mtp_rt.mkdir(parents=True, exist_ok=True)
+            (mtp_rt / "dense.bin").write_bytes(b"stub")
+            trunk = m_dir / "trunk40.gguf"
+            shard2 = m_dir / "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00002-of-00002.gguf"
+            prof = m_dir / "expert-profile-40x256.bin"
+            vocab = m_dir / "draft_vocab_en.bin"
+            custom_pack = m_dir / "dflash2-qwen4-q8.pack"
+            model_s = m_dir / "Qwen4-35B-A3B-Compact.strata"
+            ple_s = m_dir / "Qwen4-35B-A3B-PLE-Q4.gguf"
+            mtp_s = m_dir / "Qwen4-35B-A3B-MTP.strata"
+            pack_dir = data_dir / "packs" / "qwen4-35b-a3b-gsq-rco-iq3_s"
+            pack_dir.mkdir(parents=True, exist_ok=True)
+            for f in (trunk, shard2, prof, vocab, custom_pack, model_s, ple_s, mtp_s):
+                f.write_bytes(b"stub")
+
+            # 1. Explicit-pack HIP GGUF config (docs/AGENT_SETUP.md) keeps all DFlash2 flags and user_args
+            cfg_agent = {
+                "exe": str(gguf_exe),
+                "backend": "hip",
+                "model_name": "qwen4-35b-a3b-gsq-rco-iq3_s",
+                "args": [
+                    "--pack", str(pack_dir),
+                    "--native", str(trunk),
+                    "--ple-gguf", str(shard2),
+                    "--expert-profile", str(prof),
+                    "--max-context", "262144",
+                    "--kv", "int8",
+                    "--draft", "dflash2",
+                    "--draft-model", str(custom_pack),
+                    "--draft-tap", "block-input",
+                    "--draft-fallback", "none",
+                    "--spec", "6",
+                    "--draft-cap", "6",
+                    "--spec-min-p", "0",
+                    "--draft-conf", "0.4",
+                    "--lookup-chain", "3",
+                    "--mtp-draft-vocab", str(vocab),
+                ],
+                "drafting": "dflash2",
+                "dflash2": {"pack": str(custom_pack), "family": "qwen4", "tap": "block-input"},
+                "user_args": ["--spec", "6", "--draft-conf", "0.4", "--lookup-chain", "3", "--mtp-draft-vocab", str(vocab)],
+            }
+            with mock.patch.object(drafting, "hardware_for", return_value=("hip", ["gfx1100"])):
+                argv_agent = server.engine_args(cfg_agent, str(gguf_exe), announce=False)
+            self.assertEqual(argv_agent[argv_agent.index("--draft") + 1], "dflash2")
+            self.assertEqual(argv_agent[argv_agent.index("--draft-model") + 1], str(custom_pack))
+            self.assertEqual(argv_agent[argv_agent.index("--draft-tap") + 1], "block-input")
+            self.assertEqual(argv_agent[argv_agent.index("--draft-conf") + 1], "0.4")
+            self.assertEqual(argv_agent[argv_agent.index("--spec") + 1], "6")
+            self.assertEqual(argv_agent[argv_agent.index("--lookup-chain") + 1], "3")
+            self.assertEqual(argv_agent[argv_agent.index("--mtp-draft-vocab") + 1], str(vocab))
+
+            # 2. Managed Qwen4 GGUF config on HIP emits DFlash2 with capable binary, falls back cleanly on old binary
+            cfg_gguf = {
+                "exe": str(gguf_exe),
+                "arch": qwen4_family.ARCH,
+                "backend": "hip",
+                "model_name": "qwen4-35b-a3b-ud-q4_k_xl",
+                "args": qwen4_family.gguf_engine_args(trunk, shard2, pack=pack_dir, profile=prof, ctx=131072, kv="int8", backend="hip"),
+                "qwen4_mtp": str(mtp_rt),
+                "qwen4_mtp_mode": "auto",
+                "drafting": "dflash2",
+            }
+            with (
+                mock.patch.object(drafting, "hardware_for", return_value=("hip", ["gfx1100"])),
+                mock.patch.object(server, "drafting_vram_mib", return_value=24576.0),
+            ):
+                argv_g = server.engine_args(cfg_gguf, str(gguf_exe), announce=False)
+                argv_g_old = server.engine_args({**cfg_gguf, "exe": str(gguf_old)}, str(gguf_old), announce=False)
+            self.assertNotIn("--mtp", argv_g)
+            self.assertEqual(argv_g[argv_g.index("--draft") + 1], "dflash2")
+            self.assertEqual(argv_g[argv_g.index("--draft-model") + 1], str(pack_df2))
+            self.assertEqual(argv_g[argv_g.index("--draft-tap") + 1], "block-input")
+            self.assertNotIn("--draft", argv_g_old)
+            self.assertIn("--mtp", argv_g_old)
+
+            # 3. HIP `.strata` (`strata-q4-lite`) lacking `dflash2=1` strips DFlash2 flags and keeps MTP
+            cfg_strata = {
+                "exe": str(q4_hip),
+                "arch": qwen4_family.ARCH,
+                "backend": "hip",
+                "model_name": "qwen4-35b-a3b-compact",
+                "args": ["--model", str(model_s), "--ple-gguf", str(ple_s), "--max-ctx", "131072", "--kv", "int8",
+                         "--draft", "dflash2", "--draft-model", str(custom_pack)],
+                "qwen4_mtp": str(mtp_s),
+                "qwen4_mtp_mode": "auto",
+                "drafting": "dflash2",
+            }
+            with mock.patch.object(drafting, "hardware_for", return_value=("hip", ["gfx1100"])):
+                argv_s = qwen4_kind.strata_engine_args(cfg_strata, str(q4_hip), announce=False)
+            self.assertNotIn("--draft", argv_s)
+            self.assertNotIn("--draft-model", argv_s)
+            self.assertIn("--mtp", argv_s)
+            self.assertEqual(argv_s[argv_s.index("--mtp") + 1], str(mtp_s))
 
 
 if __name__ == "__main__":

@@ -774,24 +774,26 @@ def mtp_ready(build, backend=None) -> bool:
 
 def dflash2_ready(build, backend=None, archs=None, components=None) -> bool:
     """Is DFlash2 speculative drafting offered for this Qwen4 build on this PC?
-    Offered on NVIDIA (`cuda`, `sm_75+`) only, gated on the capability reported by the installed engine binary
-    (`strata-q4-lite --features` -> `dflash2=1` for .strata tiers; `strata` Qwen4 DF2P + `--draft-tap` for GGUF builds).
-    When no engine component is installed yet, True on NVIDIA `sm_75+` (the install fetches the current engine)."""
+    Offered on NVIDIA (`cuda`, `sm_75+`) for `.strata` and GGUF builds, and on AMD (`hip`) for GGUF builds, gated on the
+    capability reported by the installed engine binary (`strata-q4-lite --features` -> `dflash2=1` for .strata tiers;
+    `strata` Qwen4 DF2P + `--draft-tap` for GGUF builds).
+    When no engine component is installed yet, True on eligible hardware (the install fetches the current engine)."""
     if build not in ALL_BUILDS:
         return False
     from strata_control import drafting, engine_component as ec, shape_engine
     be = str(backend or "cuda").strip().lower()
-    if not drafting.qwen4_cuda_arch_ok(be, archs):
+    program = program_for(build, be)
+    is_strata = program == STRATA_PROGRAM
+    if not drafting.qwen4_cuda_arch_ok(be, archs, strata_tier=is_strata):
         return False
     try:
         have = shape_engine.installed(SHAPE, components)
         if not have:
             return True
-        program = program_for(build, be)
         cand = ec.program_path(have[-1].exe, program)
         if not cand.is_file():
             return False
-        return drafting.engine_reads_qwen4_dflash2(cand, strata_tier=(program == STRATA_PROGRAM))
+        return drafting.engine_reads_qwen4_dflash2(cand, strata_tier=is_strata)
     except Exception:                                        # noqa: BLE001
         return True
 
