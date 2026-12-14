@@ -67,6 +67,22 @@ from urllib.parse import parse_qs, urlsplit, unquote
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT))   # run as a script (run-<model>.bat) as well as a module
+
+
+def _carnelian_version() -> str:
+    """Carnelian release version from CARNELIAN_VERSION, or empty string when absent."""
+    try:
+        from strata_cli import carnelian_version
+        return carnelian_version()
+    except ImportError:
+        for base in (ROOT.parent, ROOT):
+            try:
+                text = (base / "CARNELIAN_VERSION").read_text(encoding="utf-8").strip()
+                if text:
+                    return text
+            except OSError:
+                pass
+        return ""
 from serve.server_parts.anthropic_api import (  # noqa: F401  (moved unchanged, file split)
     anthropic_collect,
 )
@@ -8256,11 +8272,15 @@ def make_handler(svc: Service):
                 self.end_headers()
                 self.wfile.write(body)
             elif path in ("/health", "/api/health"):
-                self._json(200, {"status": "ok", "max_context": svc.reported_ctx(), "model": svc.model,
-                                 "family": svc.family,
-                                 "images": svc.has_vision(), "api_key": bool(svc.api_key),
-                                 "image_generation": svc.images is not None,
-                                 "loaded": svc.loaded(), "service": "strata"})
+                payload = {"status": "ok", "max_context": svc.reported_ctx(), "model": svc.model,
+                           "family": svc.family,
+                           "images": svc.has_vision(), "api_key": bool(svc.api_key),
+                           "image_generation": svc.images is not None,
+                           "loaded": svc.loaded(), "service": "strata"}
+                cv = _carnelian_version()
+                if cv:
+                    payload["carnelian_version"] = cv
+                self._json(200, payload)
             elif path.startswith("/v1/images/files/"):
                 # response_format url: the name (32 random hex digits) is the access, as an OpenAI image URL is
                 f = svc.images.file(path[len("/v1/images/files/"):]) if svc.images is not None else None

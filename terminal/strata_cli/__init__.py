@@ -15,6 +15,19 @@ SCHEMA_VERSION = 1
 PRODUCT_VERSION = "0.2.29"
 
 
+def carnelian_version() -> str:
+    """Carnelian release version from CARNELIAN_VERSION, or empty string when absent."""
+    here = Path(__file__).resolve()
+    for base in (here.parents[2], here.parents[1]):
+        try:
+            text = (base / "CARNELIAN_VERSION").read_text(encoding="utf-8").strip()
+            if text:
+                return text
+        except OSError:
+            pass
+    return ""
+
+
 def version() -> str:
     """The terminal's version: the VERSION file of an archive, else the source tree's CMake project version."""
     root = Path(__file__).resolve().parents[1]

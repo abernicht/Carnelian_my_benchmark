@@ -3872,7 +3872,11 @@ int main(int argc, char** argv) {
     // `strata --version` / `-V` (also `strata generate --version`): the version and nothing else, before any GPU is touched
     for (int i = 1; i < argc && i < 3; ++i) {
         if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-V") == 0) {
+#if defined(CARNELIAN_VERSION)
+            std::printf("strata %s (carnelian %s)\n", STRATA_VERSION, CARNELIAN_VERSION);
+#else
             std::printf("strata %s\n", STRATA_VERSION);
+#endif
             return 0;
         }
         // `strata --families`: the GGUF architectures this build runs (setup asks before it installs one)
@@ -11440,7 +11444,11 @@ int main(int argc, char** argv) {
     }
 
     mem_mark("the expert cache and the graphs");
+#if defined(CARNELIAN_VERSION)
+    std::fprintf(stderr, "strata generate: session is up (engine %s, carnelian %s)\n", STRATA_VERSION, CARNELIAN_VERSION);
+#else
     std::fprintf(stderr, "strata generate: session is up (engine %s)\n", STRATA_VERSION);
+#endif
     auto run_head = [&](void* stream) -> bool {
         if (!native_head.loaded())
             return strata::core::lm_head(wt, g, ss.block, d_logits, stream, err);

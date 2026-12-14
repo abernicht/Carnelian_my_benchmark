@@ -8,10 +8,11 @@
   <a href="#quick-start">Quick Start</a> ·
   <a href="#recommended-settings">Settings</a> ·
   <a href="docs/RX7900XTX.md">Deep Dive</a> ·
-  <a href="docs/AGENT_SETUP.md">Agent Guide</a>
+  <a href="docs/AGENT_SETUP.md">Agent Guide</a> ·
+  <a href="docs/VERSIONING.md">Versioning</a>
 </p>
 
-> **Carnelian** tunes [Strata](https://github.com/Niko1221/Strata) (`v0.2.29` / engine `0.1.77`) specifically for a single **AMD Radeon RX 7900 XTX** (`gfx1100`, 24 GB) on Linux + ROCm — adding fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`STRATA_NH_IQD`), smart Wave32 DPP `Q6_K` output-head dispatch (`STRATA_Q6_RDNA_WIDE`), **DFlash2** speculative decoding, **opt-in Loop Transformer** (`T=2`), and **EXL3 2.68 bpw** expert packs.
+> **Carnelian** (`2026.12.1`) tunes [Strata](https://github.com/Niko1221/Strata) (`v0.2.29` / engine `0.1.77`) specifically for a single **AMD Radeon RX 7900 XTX** (`gfx1100`, 24 GB) on Linux + ROCm — adding fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`STRATA_NH_IQD`), smart Wave32 DPP `Q6_K` output-head dispatch (`STRATA_Q6_RDNA_WIDE`), **DFlash2** speculative decoding, **opt-in Loop Transformer** (`T=2`), and **EXL3 2.68 bpw** expert packs.
 
 ---
 
@@ -180,4 +181,4 @@ Use the parity build (`build-sexp`) with `STRATA_CPU_PARITY=1` and `STRATA_PREFI
 ## Credits & License
 
 Built on **[Strata](https://github.com/Niko1221/Strata)** by [Niko](https://github.com/Niko1221) and contributors · Models by the [Qwen team](https://huggingface.co/Qwen) · Quants by [ISTA-DASLab](https://huggingface.co/ISTA-DASLab), Unsloth, and [turboderp (`exllamav3`)](https://github.com/turboderp-org/exllamav3) · DFlash2 drafters by [RadixArk](https://huggingface.co/RadixArk) and [incoai](https://huggingface.co/incoai) · Parts from [llama.cpp / ggml](https://github.com/ggml-org/llama.cpp).
-Open source under the **[MIT License](LICENSE)** ([full credits & model licenses](docs/HOW_IT_WORKS.md#credits)). Issues with Carnelian changes: [open an issue here](https://github.com/android-imdad/Carnelian/issues).
+Open source under the **[MIT License](LICENSE)** ([full credits & model licenses](docs/HOW_IT_WORKS.md#credits)) · [Contributing](.github/CONTRIBUTING.md) · [Security](.github/SECURITY.md) · [Versioning](docs/VERSIONING.md) · Issues with Carnelian changes: [open an issue here](https://github.com/android-imdad/Carnelian/issues).

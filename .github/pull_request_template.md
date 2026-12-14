@@ -1,21 +1,21 @@
-**The title must start with its area: [Engine], [GUI], [TUI], [Benchmark], [Docs] or [Other], for example "[Engine] fix decode stop on long prompts" or "[GUI] keep the model list after a tab switch".**
+**Prefix the title with its area, such as [Engine], [Benchmark], [Docs], [TUI], [GUI], or [Other] (for example "[Engine] fix decode stop on long prompts"), or a conventional prefix like `fix(drafting):` or `perf(gfx11):`.**
 
 <!--
-Read CONTRIBUTING.md first. Lead with the problem and the result, not a file-by-file list.
-Placeholders below are not test results: replace them with what you observed, or write "none".
+Read .github/CONTRIBUTING.md first. Lead with the problem and the result rather than a file-by-file list.
+Replace placeholders below with observed output, or write "none".
 -->
 
 ## Problem and result
-<!-- What triggered this change. How it behaves before and after. -->
+<!-- What triggered this change, and how behavior differs before and after. -->
 
 ## Related discussion
-<!-- The issue URL and the maintainer's agreement on scope, when the change needs one (features, refactors, defaults). Write "none" if not applicable. -->
+<!-- Issue URL and scope agreement when applicable. Write "none" if not applicable. -->
 
 ## Approach
-<!-- Why this fix. Compatibility effects. Keep unrelated cleanup out of the PR. -->
+<!-- Why this approach, compatibility effects, and any hardware assumptions (e.g., gfx1100 / ROCm). -->
 
 ## Validation
-<!-- Exact commands, the revision and the environment tested, what you saw. Keep the three lists apart. -->
+<!-- Exact commands, commit/environment tested, and observed output. Keep the three lists separate. -->
 
 **Passed:**
 <!-- command, revision/environment, observed result, log -->
@@ -24,7 +24,7 @@ Placeholders below are not test results: replace them with what you observed, or
 <!-- command and failure, or "none observed" -->
 
 **Not run:**
-<!-- check, why, and what stays unverified (for example CUDA, HIP, SYCL or Metal builds you could not do) -->
+<!-- check, reason, and what stays unverified (for example HIP, CUDA, SYCL, or Metal builds you could not run) -->
 
 ## Limits
 <!-- Known limitations or remaining work. -->
