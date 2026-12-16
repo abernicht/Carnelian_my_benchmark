@@ -155,13 +155,13 @@ Measured on RX 7900 XTX (`Qwen4-35B-A3B GSQ-RCO IQ3_S`, DFlash2 Q8 `--spec 6`, 6
 
 | Adapter(s) | Decode Med (Peak) | Verify / Window | Cold Prefill (4K / 16K) | Free VRAM |
 | --- | ---: | ---: | ---: | ---: |
-| **Baseline (no LoRA)** | **301.0 tok/s** *(350.5)* | `7.87 / 8.99 ms` | **4,942 / 6,235 tok/s** | 5,358 MiB |
-| **rockerBOO Heretic v2-t38** *(r=50, dense, 69 zero-pruned)* | **278.0 tok/s** *(**376.0**)* | **`7.79 / 8.93 ms`** | **4,877 / 6,154 tok/s** | 5,314 MiB |
-| **nchapman Heretic** *(r=2, dense + 31 3D MoE layers)* | **271.3 tok/s** *(314.3)* | `8.62 / 9.75 ms` | 4,488 / 5,483 tok/s | 5,264 MiB |
-| **OpenUncensored** *(r=2, dense + 26 3D MoE layers)* | **241.7 tok/s** *(332.9)* | `8.36 / 9.48 ms` | 4,545 / 5,603 tok/s | 5,256 MiB |
-| **Pi-Agent v5** *(r=8, 310 dense hooks)* | **226.0 tok/s** *(292.7)* | `10.21 / 11.34 ms` | 3,821 / 4,550 tok/s | 5,282 MiB |
-| **Stacked: Pi-Agent v5 + rockerBOO Heretic** | **230.5 tok/s** *(294.1)* | `10.17 / 11.30 ms` | 3,817 / 4,548 tok/s | 5,296 MiB |
-| **Stacked: Pi-Agent v5 + nchapman Heretic** *(dense + 3D MoE)* | **225.9 tok/s** *(302.1)* | `10.54 / 11.68 ms` | 3,695 / 4,375 tok/s | 5,202 MiB |
+| **Baseline (no LoRA)** | **300.9 tok/s** *(350.4)* | `7.86 / 9.00 ms` | **4,941 / 6,244 tok/s** | 5,358 MiB |
+| **rockerBOO Heretic v2-t38** *(r=50, dense, 69 zero-pruned)* | **281.1 tok/s** *(326.6)* | **`7.74 / 8.84 ms`** | **4,923 / 6,223 tok/s** | 5,348 MiB |
+| **nchapman Heretic** *(r=2, dense + 31 3D MoE layers)* | **276.2 tok/s** *(**365.9**)* | `8.37 / 9.50 ms` | 4,863 / 6,090 tok/s | 5,278 MiB |
+| **OpenUncensored** *(r=2, dense + 26 3D MoE layers)* | **259.3 tok/s** *(310.2)* | `8.23 / 9.36 ms` | 4,844 / 6,109 tok/s | 5,314 MiB |
+| **Pi-Agent v5** *(r=8, 310 dense hooks)* | **264.0 tok/s** *(350.4)* | `8.36 / 9.49 ms` | 4,753 / 5,912 tok/s | 5,340 MiB |
+| **Stacked: Pi-Agent v5 + rockerBOO Heretic** | **279.3 tok/s** *(341.4)* | `8.44 / 9.57 ms` | 4,727 / 5,887 tok/s | 5,330 MiB |
+| **Stacked: Pi-Agent v5 + nchapman Heretic** *(dense + 3D MoE)* | **269.6 tok/s** *(357.6)* | `8.71 / 9.85 ms` | 4,669 / 5,821 tok/s | 5,260 MiB |
 
 Details & parity checks: [docs/RX7900XTX.md](docs/RX7900XTX.md#stackable-peft--gguf-lora-adapters-16-december-2026).
 

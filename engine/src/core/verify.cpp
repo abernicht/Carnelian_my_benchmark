@@ -1956,13 +1956,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     };
     // fork 34a35db: the GDN gates and the QSA indexer beside the projections (STRATA_SIDE_MIXER=1; 0 / unset = in line)
     const bool lora_on = lora_adapter().loaded();
-    const bool lora_mixer_in = lora_on && lora_adapter().has_any_mixer_in_flag;
 #ifdef STRATA_WITH_LOOP
     const bool loop_on = loop_adapter().loaded() && !bypass_loaded_;
     // strata_dual_coda_loop_v1 attaches LoRAs only to block outputs (kAttn/kMlp) after side_mixer joins cs, so it keeps side_mixer_mode.
-    const int side_mixer_mode = ((loop_on && !loop_adapter().dual_coda) || lora_mixer_in) ? 0 : g_side_mixer();
+    // Static LoRA decode kernels use zero global scratch and are concurrent-stream safe across cs / side_ / side2_ / sh_cs_.
+    const int side_mixer_mode = (loop_on && !loop_adapter().dual_coda) ? 0 : g_side_mixer();
 #else
-    const int side_mixer_mode = lora_mixer_in ? 0 : g_side_mixer();
+    const int side_mixer_mode = g_side_mixer();
 #endif
     const bool side_mixer = side_mixer_mode >= 1;
     const bool batch_side = batch_rec_ && batch_side_mixer_on();
@@ -2514,14 +2514,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const bool has_gdn_l = loop_on && loop_adapter().has_gdn_lora(pass, l);
                 const bool has_ab_l = loop_on && (loop_adapter().has_lora(pass, l, LoopTarget::kGdnA) ||
                                                   loop_adapter().has_lora(pass, l, LoopTarget::kGdnB));
-                const bool gdn_sidem = sidem && !has_gdn_l && !has_gdn_lora_ab;
-                const bool gdn_side_proj = side_proj && !has_gdn_l && !(lora_on && lora_adapter().has_target(l, LoraTarget::kGdnZ));
+                const bool gdn_sidem = sidem && !has_gdn_l;
+                const bool gdn_side_proj = side_proj && !has_gdn_l;
                 const bool gdn_br = br && !has_gdn_l && !has_gdn_lora_in;
                 const bool use_mk = !has_gdn_l && !has_gdn_lora_any && g_megakernel() && mk_counters_ != nullptr && lb_ == 0 && le_ == g.n_layers &&
                                     next_ == nullptr && !gdn_br && !gdn_sidem && !gdn_side_proj && !batch_rec_ && !self_commit &&
 #else
-                const bool gdn_sidem = sidem && !has_gdn_lora_ab;
-                const bool gdn_side_proj = side_proj && !(lora_on && lora_adapter().has_target(l, LoraTarget::kGdnZ));
+                const bool gdn_sidem = sidem;
+                const bool gdn_side_proj = side_proj;
                 const bool gdn_br = br && !has_gdn_lora_in;
                 const bool use_mk = !has_gdn_lora_any && g_megakernel() && mk_counters_ != nullptr && lb_ == 0 && le_ == g.n_layers &&
                                     next_ == nullptr && !gdn_br && !gdn_sidem && !gdn_side_proj && !batch_rec_ && !self_commit &&
@@ -2545,9 +2545,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 } else {
                 if (gdn_sidem) {   // the gates (a few blocks, latency-bound) beside the projections, joined below
                     if (!branch(mfork_, cs, side_, "fork")) return false;
-                    gdn_ab_multi(xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
-                                 (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N,
-                                 (int) HV, n, side_);
+                    if (has_gdn_lora_ab) {
+                        bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) wa->data, ab_alpha_ + (size_t) tb * HV, HV, N, HV, n, side_);
+                        bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) wb->data, ab_beta_ + (size_t) tb * HV, HV, N, HV, n, side_);
+                        lora_gdn_ab_add_epilogue(xm, (int) N, ab_alpha_ + (size_t) tb * HV, ab_beta_ + (size_t) tb * HV,
+                                                 (const float*) wdt->data, (const float*) wsa->data,
+                                                 gate + (size_t) tb * HV, beta + (size_t) tb * HV, l, (int) HV, n, side_);
+                    } else {
+                        gdn_ab_multi(xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
+                                     (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N,
+                                     (int) HV, n, side_);
+                    }
                     note_prio_tail(side_, 1);
                     if (cudaEventRecord(mjoin_, side_) != cudaSuccess) { err = "verify: the GDN gates' branch could not join"; return false; }
                 }
@@ -2582,6 +2590,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #else
                 const bool gdn_can_fuse_qkvz = false;
 #endif
+                bool gdn_z_lora_done = false;
                 if (!gdn_qkvz_fused && !gdn_can_fuse_qkvz && gdn_side_proj) {   // the gate projection (compute-bound for i-quants) beside qkv and the conv
                     // the branch reads F4's interleaved copy too (written on cs before the fork; bitwise native_mmvq's
                     // output), and qkv is recorded before the branch's launch, so its grid is dispatched first and the
@@ -2596,6 +2605,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (g_il) strata::kernels::native_mmvq_il(wg->native_type, wg->native_data, xq_, xil_, z_ + (size_t) tb * ZV,
                                                               (int) N, (int) ZV, n, side2_);
                     else native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n, side2_);
+                    if (has_gdn_lora_in) {
+                        lora_add(xm, (int) N, z_ + (size_t) tb * ZV, (int) ZV, l, LoraTarget::kGdnZ, n, side2_);
+                        gdn_z_lora_done = true;
+                    }
                     if (cudaEventRecord(pjoin_, side2_) != cudaSuccess) { err = "verify: the gate projection's branch could not join"; return false; }
                 }
                 if (gdn_br) {   // STRATA_DF_BRANCH: a/b and z beside q/k/v and the conv; all of them read only this layer's input
@@ -2730,30 +2743,34 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!gdn_qkvz_fused) join(1);
                 } else {
 #ifdef STRATA_WITH_LOOP
-                if (has_ab_l || has_gdn_lora_ab) {
+                if (!gdn_sidem && (has_ab_l || has_gdn_lora_ab)) {
                     bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) wa->data, ab_alpha_ + (size_t) tb * HV, HV, N, HV, n, cs);
                     bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) wb->data, ab_beta_ + (size_t) tb * HV, HV, N, HV, n, cs);
                     if (has_ab_l) {
                         loop_lora_add(xm, (int) N, ab_alpha_ + (size_t) tb * HV, (int) HV, pass, l, LoopTarget::kGdnA, n, cs);
                         loop_lora_add(xm, (int) N, ab_beta_ + (size_t) tb * HV, (int) HV, pass, l, LoopTarget::kGdnB, n, cs);
+                        if (has_gdn_lora_ab) {
+                            lora_gdn_ab_add_epilogue(xm, (int) N, ab_alpha_ + (size_t) tb * HV, ab_beta_ + (size_t) tb * HV,
+                                                     (const float*) wdt->data, (const float*) wsa->data,
+                                                     gate + (size_t) tb * HV, beta + (size_t) tb * HV, l, (int) HV, n, cs);
+                        } else {
+                            lora_gdn_ab_epilogue(ab_alpha_ + (size_t) tb * HV, ab_beta_ + (size_t) tb * HV,
+                                                 (const float*) wdt->data, (const float*) wsa->data,
+                                                 gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) HV, n, cs);
+                        }
+                    } else {
+                        lora_gdn_ab_add_epilogue(xm, (int) N, ab_alpha_ + (size_t) tb * HV, ab_beta_ + (size_t) tb * HV,
+                                                 (const float*) wdt->data, (const float*) wsa->data,
+                                                 gate + (size_t) tb * HV, beta + (size_t) tb * HV, l, (int) HV, n, cs);
                     }
-                    if (has_gdn_lora_ab) {
-                        lora_add(xm, (int) N, ab_alpha_ + (size_t) tb * HV, (int) HV, l, LoraTarget::kGdnA, n, cs);
-                        lora_add(xm, (int) N, ab_beta_ + (size_t) tb * HV, (int) HV, l, LoraTarget::kGdnB, n, cs);
-                    }
-                    lora_gdn_ab_epilogue(ab_alpha_ + (size_t) tb * HV, ab_beta_ + (size_t) tb * HV,
-                                         (const float*) wdt->data, (const float*) wsa->data,
-                                         gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) HV, n, cs);
                 } else if (!fuse_ab && !gdn_sidem)   // the gates: the HIP fused conv kernel (143-amdk) or the side mixer's branch, else here
 #else
-                if (has_gdn_lora_ab) {
+                if (!gdn_sidem && has_gdn_lora_ab) {
                     bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) wa->data, ab_alpha_ + (size_t) tb * HV, HV, N, HV, n, cs);
                     bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) wb->data, ab_beta_ + (size_t) tb * HV, HV, N, HV, n, cs);
-                    lora_add(xm, (int) N, ab_alpha_ + (size_t) tb * HV, (int) HV, l, LoraTarget::kGdnA, n, cs);
-                    lora_add(xm, (int) N, ab_beta_ + (size_t) tb * HV, (int) HV, l, LoraTarget::kGdnB, n, cs);
-                    lora_gdn_ab_epilogue(ab_alpha_ + (size_t) tb * HV, ab_beta_ + (size_t) tb * HV,
-                                         (const float*) wdt->data, (const float*) wsa->data,
-                                         gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) HV, n, cs);
+                    lora_gdn_ab_add_epilogue(xm, (int) N, ab_alpha_ + (size_t) tb * HV, ab_beta_ + (size_t) tb * HV,
+                                             (const float*) wdt->data, (const float*) wsa->data,
+                                             gate + (size_t) tb * HV, beta + (size_t) tb * HV, l, (int) HV, n, cs);
                 } else if (!fuse_ab && !gdn_sidem)   // the gates: the HIP fused conv kernel (143-amdk) or the side mixer's branch, else here
 #endif
                 gdn_ab_multi(xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
@@ -2764,7 +2781,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #ifdef STRATA_WITH_LOOP
                 if (has_gdn_l) loop_lora_add(xm, (int) N, z_ + (size_t) tb * ZV, (int) ZV, pass, l, LoopTarget::kGdnZ, n, cs);
 #endif
-                if (has_gdn_lora_in) lora_add(xm, (int) N, z_ + (size_t) tb * ZV, (int) ZV, l, LoraTarget::kGdnZ, n, cs);
+                if (has_gdn_lora_in && !gdn_z_lora_done)
+                    lora_add(xm, (int) N, z_ + (size_t) tb * ZV, (int) ZV, l, LoraTarget::kGdnZ, n, cs);
                 stamp(l, 5, grp);
                 if (!gdn_qkvz_fused && gdn_side_proj && cudaStreamWaitEvent(cs, pjoin_, 0) != cudaSuccess) {
                     err = "verify: the gate projection's branch could not join";
@@ -3415,10 +3433,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                   LoopTarget::kQsaV, n, cs);
                 }
 #endif
-                if (has_qsa_lora_k)
-                    lora_add(xm, (int) N, kcur_ + (size_t) tb * NKV * HD, (int) (NKV * HD), l, LoraTarget::kQsaK, n, cs);
-                if (has_qsa_lora_v)
-                    lora_add(xm, (int) N, vcur_ + (size_t) tb * NKV * HD, (int) (NKV * HD), l, LoraTarget::kQsaV, n, cs);
+                if (has_qsa_lora_k || has_qsa_lora_v)
+                    lora_add_pair(xm, (int) N, kcur_ + (size_t) tb * NKV * HD, (int) (NKV * HD), LoraTarget::kQsaK,
+                                  vcur_ + (size_t) tb * NKV * HD, (int) (NKV * HD), LoraTarget::kQsaV, l, n, cs);
                 if (qb) norm_rope(kcur_ + tb * NKV * HD, wkn, (int) (n * NKV), (int) HD, pos_k + tb * NKV);
                 else for (int t = tb; t < te; ++t) norm_rope(kcur_ + t * NKV * HD, wkn, (int) NKV, (int) HD, pos_ + t * NH);
                 if (st.kv_rot) {   // K and V rotated before they are stored (kv_q4.hpp)

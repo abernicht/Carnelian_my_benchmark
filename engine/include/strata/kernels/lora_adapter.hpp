@@ -6,8 +6,9 @@
 //   * Per-layer 3D routed-expert `down_proj` (`mlp.experts` / `ffn_down_exps`, stored FP16 on GPU, accumulated FP32)
 //   * Global `lm_head` (`output.weight`)
 //
-// CUDA/HIP-graph-safe: decode windows (n_tok < kCublasMinTok) execute exclusively on zero-alloc custom kernels;
-// prefill batches (n_tok >= kCublasMinTok) use cuBLAS/hipBLAS Sgemm chunked over fixed scratch buffers.
+// CUDA/HIP-graph-safe: decode windows (n_tok <= 64, out_dim <= 16384) execute on high-CU vectorized kernels with
+// dedicated per-stream scratch slots (100% concurrent-stream-safe across cs / side_ / side2_ / sh_cs_); prefill
+// batches and lm_head use custom Wave32/Warp32 vectorized kernels over a compact fixed scratch buffer (zero cuBLAS/hipBLAS).
 #pragma once
 
 #include "strata/core/lora_loader.hpp"
@@ -24,7 +25,7 @@ using LoraModelGeom = strata::core::LoraModelGeom;
 
 struct LoraDenseDev {
     const float* a = nullptr;      ///< device [rank, in_dim] FP32 row-major
-    const float* b_eff = nullptr;  ///< device [out_dim, rank] FP32 row-major (scale pre-folded)
+    const float* b_eff = nullptr;  ///< device [rank, out_dim] FP32 row-major (transposed, scale pre-folded)
     int in_dim = 0;
     int out_dim = 0;
     int rank = 0;
@@ -33,7 +34,7 @@ struct LoraDenseDev {
 
 struct LoraMoeDownDev {
     const uint16_t* a_f16 = nullptr;      ///< device [n_expert, rank, n_ff] FP16 row-major
-    const uint16_t* b_eff_f16 = nullptr;  ///< device [n_expert, n_embd, rank] FP16 row-major (scale pre-folded)
+    const uint16_t* b_eff_f16 = nullptr;  ///< device [n_expert, rank, n_embd] FP16 row-major (transposed, scale pre-folded)
     int n_expert = 0;
     int n_ff = 0;
     int n_embd = 0;
@@ -155,6 +156,14 @@ void lora_add(const float* x, int x_ld, float* y, int y_ld, int64_t layer, LoraT
 void lora_add_f16(const uint16_t* x_f16, int x_ld, float* y, int y_ld, int64_t layer, LoraTarget target, int n_tok,
                   void* stream);
 
+/// Dense LoRA add reading BF16 (`uint16_t`) activations `x_bf16` (prefill path).
+void lora_add_bf16(const uint16_t* x_bf16, int x_ld, float* y, int y_ld, int64_t layer, LoraTarget target, int n_tok,
+                   void* stream);
+
+/// Paired dense LoRA add sharing FP32 input `x` (e.g. shared-expert gate+up, QSA k+v). Single fused launch in decode.
+void lora_add_pair(const float* x, int x_ld, float* y0, int y0_ld, LoraTarget t0, float* y1, int y1_ld, LoraTarget t1,
+                   int64_t layer, int n_tok, void* stream);
+
 /// Global `lm_head` LoRA add: `logits += (x @ A^T) @ B_eff^T`.
 void lora_add_lm_head(const float* x, int x_ld, float* logits, int logits_ld, int n_tok, void* stream);
 
@@ -163,6 +172,11 @@ void lora_add_lm_head(const float* x, int x_ld, float* logits, int logits_ld, in
 ///   beta_out[t, h] = sigmoid(beta[t, h])
 void lora_gdn_ab_epilogue(const float* alpha, const float* beta, const float* dt, const float* ssm_a,
                           float* gate_out, float* beta_out, int hv, int n_tok, void* stream);
+
+/// Fused GDN alpha/beta LoRA add + softplus/sigmoid epilogue in a single zero-scratch launch (stream-safe on `side_`).
+void lora_gdn_ab_add_epilogue(const float* x, int x_ld, const float* alpha, const float* beta, const float* dt,
+                              const float* ssm_a, float* gate_out, float* beta_out, int64_t layer, int hv, int n_tok,
+                              void* stream);
 
 /// Decode 3D routed-expert `down_proj` LoRA add reading Q8_1 `hq` from `native_expert_grouped`'s scratch.
 /// Processes grouped entries `i in [grp_start[0], grp_start[n_groups[0]])` (bounded by `cap_entries`),
@@ -177,9 +191,10 @@ void lora_moe_down_add_single(int64_t layer, int32_t expert_id, const void* h, L
 /// Prefill 3D routed-expert `down_proj` LoRA add over `n_groups` contiguous experts bounded by device
 /// `bounds[0 .. n_groups]` (relative to `h_row_base` / `dm_row_base`).
 /// If `batch_ids.count > 0`, group `g` uses expert `batch_ids.ids[g]`; otherwise expert `expert_offset + g`.
+/// When `dm_is_f16` is true, `dm` is treated as IEEE FP16 (`uint16_t*`) with saturated FP16 RMW.
 void lora_moe_down_add_grouped(int64_t layer, const void* h, LoraMoeHFmt fmt, const int32_t* bounds, int n_groups,
                                int total_rows, int expert_offset, const LoraExpIdBatch& batch_ids, float* dm,
-                               void* stream);
+                               void* stream, bool dm_is_f16 = false);
 
 /// Host CPU fallback for 3D routed-expert `down_proj` LoRA (used by partial-residency CPU expert pool).
 /// Adds `(B_eff[e] @ (A[e] @ h))` into `out[0..n_embd-1]` in FP32. No-op if `layer` has no routed-expert LoRA.

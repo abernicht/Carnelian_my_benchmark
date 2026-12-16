@@ -1903,8 +1903,8 @@ void shared_expert_multi(int n_tok, const float* x, const uint16_t* x_bf16, cons
     const bool has_down_lora = has_static_down_lora;
 #endif
     if (has_static_sh_lora) {
-        lora_add(x, (int) n_embd, gate, (int) n_ff, nw.lora_layer, LoraTarget::kShGate, n_tok, stream);
-        lora_add(x, (int) n_embd, up, (int) n_ff, nw.lora_layer, LoraTarget::kShUp, n_tok, stream);
+        lora_add_pair(x, (int) n_embd, gate, (int) n_ff, LoraTarget::kShGate, up, (int) n_ff, LoraTarget::kShUp,
+                      nw.lora_layer, n_tok, stream);
     }
     const int n = (int) (n_ff * n_tok);
     if (fused_swiglu_q81_enabled() && !has_down_lora) {
