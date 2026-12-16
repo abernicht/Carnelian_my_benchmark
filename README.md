@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/carnelian-hero-v0.2.29.svg" alt="Carnelian — AMD RX 7900 XTX (gfx1100) fork of Strata synced to v0.2.29" width="100%" />
+  <img src="docs/assets/carnelian-hero-v0.2.32.svg" alt="Carnelian — AMD RX 7900 XTX (gfx1100) fork of Strata synced to v0.2.32" width="100%" />
 </p>
 
 <p align="center">
@@ -12,32 +12,33 @@
   <a href="docs/VERSIONING.md">Versioning</a>
 </p>
 
-> **Carnelian** (`2026.12.1`) tunes [Strata](https://github.com/Niko1221/Strata) (`v0.2.29` / engine `0.1.77`) specifically for a single **AMD Radeon RX 7900 XTX** (`gfx1100`, 24 GB) on Linux + ROCm — adding fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`STRATA_NH_IQD`), smart Wave32 DPP `Q6_K` output-head dispatch (`STRATA_Q6_RDNA_WIDE`), **DFlash2** speculative decoding, **opt-in Loop Transformer** (`T=2`), and **EXL3 2.68 bpw** expert packs.
+> **Carnelian** (`2026.12.1`) tunes [Strata](https://github.com/Niko1221/Strata) (`v0.2.32` / engine `0.1.82`) specifically for a single **AMD Radeon RX 7900 XTX** (`gfx1100`, 24 GB) on Linux + ROCm — adding fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`STRATA_NH_IQD`), smart Wave32 DPP `Q6_K` output-head dispatch (`STRATA_Q6_RDNA_WIDE`), Wave32 `IQ2/IQ3` DPP + non-temporal MoE decode (`STRATA_HIP_WAVE32_KERNELS` + `STRATA_IQ_NT`), **DFlash2** speculative decoding, **opt-in Loop Transformer** (`T=2`), and **EXL3 2.68 bpw** expert packs.
 
 ---
 
 ## Benchmarks
 
 <p align="center">
-  <img src="docs/assets/rx7900xtx-v0.2.29-benchmarks.svg" alt="Carnelian RX 7900 XTX v0.2.29 Benchmark Dashboard" width="100%" />
+  <img src="docs/assets/rx7900xtx-v0.2.32-benchmarks.svg" alt="Carnelian RX 7900 XTX v0.2.32 Benchmark Dashboard" width="100%" />
 </p>
 
 *Idle host · RX 7900 XTX (stock 327 W TDP, `940.3 GB/s` RO VRAM BW `nt` / `919 GB/s` cached) · Ryzen 7 9800X3D · 62.4 GiB DDR5 · ROCm 10.2 · `N=6` fixed greedy panel (256 tok), cold prefill (`--prompt-cache 0`).*
 
-| Model (`GSQ-RCO IQ3_S`) | Mode | Direct Decode | `<think>` Decode | Cold Prefill (4K / 16K) | VRAM Experts / Free | Long-Context Needle |
+| Model (`GSQ-RCO IQ3_S` / `EXL3`) | Mode | Direct Decode | `<think>` Decode | Cold Prefill (4K / 16K) | VRAM Experts / Free | Long-Context Needle |
 | --- | --- | ---: | ---: | ---: | ---: | :---: |
-| **Qwen4-35B-A3B** + `Q8_0` n-gram | Baseline (`--spec 3`) | 248.2 tok/s | 263.8 tok/s | 2.67K / 4.76K tok/s | 10,240/10,240 · 4.5 GiB | — |
-| **Qwen4-35B-A3B** + `Q8_0` n-gram | **MTP** (`blk.40`, `--spec 5`) | 290.2 tok/s *(pk 343.2)* | **308.1 tok/s** *(pk 329.8)* | **5.51K** / 6.22K tok/s | 10,240/10,240 · 5.1 GiB | — |
-| **Qwen4-35B-A3B** + `Q8_0` n-gram | **DFlash2 Q8** (`--spec 6`) | **301.7 tok/s** *(pk 347.0)* | 299.7 tok/s *(pk 346.1)* | 5.36K / **6.27K** tok/s* | 10,240/10,240 · **5.3 GiB** | **64K & 250K PASS** |
-| **Flash-Next 125B** | Baseline (`--spec 6`) | 122.4 tok/s | — | 2.18K / 3.52K tok/s | 8,600/24,576 · 0.67 GiB | — |
-| **Flash-Next 125B** | **MTP** (`--spec 5`) | 134.3 tok/s | 125.1 tok/s | **2.21K / 3.58K** tok/s* | 8,925/24,576 · 0.79 GiB | — |
-| **Flash-Next 125B** | **DFlash2 Q4** (`--spec 6`) | **144.3 tok/s** *(pk 153.4)* | **130.3 tok/s** | 2.04K / 3.22K tok/s | **9,194**/24,576 · 0.63 GiB | **64K PASS** |
+| **Qwen4-35B-A3B** + `Q8_0` n-gram | Baseline (`v0.2.29`, `--spec 3`) | 248.2 tok/s | 263.8 tok/s | 2.67K / 4.76K tok/s | 10,240/10,240 · 4.5 GiB | — |
+| **Qwen4-35B-A3B** + `Q8_0` n-gram | **MTP** (`blk.40`, `--spec 5`) | 292.5 tok/s *(pk 346.7)* | **311.7 tok/s** *(pk 334.8)* | **5.00K** *(5.71K‡)* / 6.21K tok/s | 10,240/10,240 · 5.1 GiB | — |
+| **Qwen4-35B-A3B** + `Q8_0` n-gram | **DFlash2 Q8** (`--spec 6`) | **301.9 tok/s** *(pk **351.4**)* | **302.3 tok/s** *(pk 349.4)* | 4.90K *(5.71K‡)* / **6.24K** tok/s* | 10,240/10,240 · **5.3 GiB** | **64K & 250K PASS** |
+| **Flash-Next 125B** (`IQ3_S`) | Baseline (`v0.2.29`, `--spec 6`) | 122.4 tok/s | — | 2.18K / 3.52K tok/s | 8,600/24,576 · 0.67 GiB | — |
+| **Flash-Next 125B** (`IQ3_S`) | **MTP** (`--spec 5`) | 134.4 tok/s *(pk 147.3)* | 128.0 tok/s *(pk 149.9)* | **2.10K / 3.40K** tok/s* | 8,925/24,576 · 0.81 GiB | — |
+| **Flash-Next 125B** (`IQ3_S`) | **DFlash2 Q4** (`--spec 6`) | **143.5 tok/s** *(pk 155.4)* | **133.3 tok/s** *(pk **166.3**)* | 1.95K / 3.10K tok/s | **9,194**/24,576 · 0.65 GiB | **64K PASS** |
+| **Flash-Next 125B** (`EXL3 2.68`) | **DFlash2 Q4** (`--spec 6`) | **149.1 tok/s** *(pk **166.9**)* | — | **2.32K** / 2.87K tok/s | **11,641**/24,576 · 0.76 GiB | — |
 
-*\*Opt-in `STRATA_GDN_CHUNKED=1` lifts Qwen4-35B prefill to **5.84K / 6.68K tok/s** (**98.1%** of the 6.81K practical ceiling) and Flash-Next MTP to **2.25K / 3.70K tok/s** (kept opt-in to hold default 4K KLD low).*
+*\*Opt-in `STRATA_GDN_CHUNKED=1` lifts Qwen4-35B prefill to **5.31K / 6.74K tok/s** (**99.0%** of the 6.81K practical ceiling) and Flash-Next MTP to **2.17K / 3.57K tok/s** (kept opt-in to hold default 4K KLD low). ‡Qwen4 4K first prompt pays a one-time ~70 ms lazy Tensile code-object load for PR #8's 62-row hipBLASLt table; every subsequent unique cold 4K prompt (`--prompt-cache 0`) hits **5.71K tok/s**.*
 
 **Quality gates** (vs untouched `v0.2.29` baseline):
-- **Qwen4-35B:** `12/12` (100%) full-vocab top-1 match · mean KLD `0.0047` (short) / `0.0053` (4K) / `0.0012` (16K) · PPL `5.111 → 5.059` (`-1.02%`) · 250K `int8` KV prefill `5,613 tok/s` / decode `311 tok/s`.
-- **Flash-Next 125B:** `12/12` (100%) full-vocab top-1 match · mean KLD `0.0024` / `0.0053` / `0.0007` · PPL `5.352 → 5.304` (`-0.90%`) · 64K KV-streaming prefill `3,554 tok/s` / decode `117 tok/s`.
+- **Qwen4-35B:** bit-identical first-token logits on all 12 Phase C prompts vs pre-sync `v0.2.29` · PPL `3.780 → 3.764` (`-0.42%`, 97.1% top-1) · 64K needle `6,286 pf / 387.7 dec` & 250K `int8` KV needle `5,592 pf / 322.0 dec` (both 2/2 PASS).
+- **Flash-Next 125B:** `12/12` (100%) full-vocab top-1 match · short mean KLD `0.00010` · PPL `3.825 → 3.837` (`+0.31%`, 95% CI `[-1.22%, +1.87%]`) · **48/48 bit-exact** `STRATA_CPU_PARITY=1` placement parity (`8000` vs `2000` slots) on both `IQ3_S` and `EXL3 2.68` · 64K KV-streaming needle `3,587 pf / 116.8 dec` (2/2 PASS).
 
 ---
 
@@ -51,6 +52,7 @@
 | --- | --- | --- |
 | `STRATA_NH_IQD=1` | `q4_lite` | Fuses `IQ2/IQ3/IQ4_XS` 256-superblock `down` in `native_h11p_kernel` (**39/40 layers**, 4K MoE **6.4×** faster) |
 | `STRATA_Q6_RDNA_WIDE=1` | Both | Routes ≥100K `Q6_K` heads to Wave32 DPP `rdna_q6k_mmvq` (`0.81 → 0.55 ms` = `758 GB/s`, **80.6% BW**, **−398 MiB** VRAM); keeps small MTP heads packed |
+| `STRATA_HIP_WAVE32_KERNELS=ON` *(build default on `gfx1100`)* | Both | RDNA3 DPP butterflies (`permlanex16` + `update_dpp`), 1-cycle `v_perm_b32`/`v_mul_i32_i24` sign & scale math, and LDS-only staging barriers (`+0.8–1.3%` bit-exact across Qwen4 & Flash-Next, `48/48` CPU/GPU parity) |
 | `STRATA_IQ_NT=2` + `STRATA_DF2_NT=1` | `q4_lite` | Wide unaligned non-temporal loads + SWAR sign negation (`iq2_swar_neg`, halves `IQ3_S`/`IQ3_XXS` LDS grids) for `IQ2/IQ3` MoE decode + non-temporal DFlash2 Q8 weight loads (**+2.0–2.3%**, 24/24 bit-exact) |
 | `STRATA_SH_STREAM=1` + `STRATA_SIDE_MIXER=2` | `q4_lite` | Overlaps shared expert & mixer side branches across all 96 CUs (`+8.3%` bit-exact; kept off on partial-residency Flash-Next) |
 | `STRATA_ATTN_PRE75=1` + `STRATA_DF_PLE=1` + `STRATA_PF_LEAN_ISSUE=1` + `STRATA_ONE_TOKEN_COMMIT=1` | `q4_lite` | Bit-exact decode & `Q8_0` n-gram PLE overlap (`+1.5%` stacked) |
@@ -155,11 +157,13 @@ Use the parity build (`build-sexp`) with `STRATA_CPU_PARITY=1` and `STRATA_PREFI
 </details>
 
 <details>
-<summary><b>Historical benchmarks (v0.2.28 UD-IQ4_XS + Loop · v0.2.27 · v0.2.4.1)</b></summary>
+<summary><b>Historical benchmarks (v0.2.29 · v0.2.28 UD-IQ4_XS + Loop · v0.2.27 · v0.2.4.1)</b></summary>
 
 <p align="center">
-  <img src="docs/assets/rx7900xtx-v0.2.28-benchmarks.svg" alt="Historical v0.2.28 UD-IQ4_XS and Loop Transformer Benchmark Dashboard" width="100%" />
+  <img src="docs/assets/rx7900xtx-v0.2.29-benchmarks.svg" alt="Historical v0.2.29 GSQ-RCO IQ3_S Benchmark Dashboard" width="100%" />
 </p>
+
+- **v0.2.29 (`GSQ-RCO IQ3_S`, 8–9 Dec 2026):** Qwen4-35B DFlash2 Q8 `301.7` direct (`pk 347.0`) / `299.7` `<think>`, MTP `290.2` / `308.1` `<think>`, 4K/16K prefill `5.51K / 6.27K` (`6.68K` opt-in `GDN_CHUNKED`); Flash-Next 125B DFlash2 Q4 `144.3` direct / `130.3` `<think>`, MTP `134.3` / `125.1` `<think>`. Details: [docs/RX7900XTX.md](docs/RX7900XTX.md#sync-to-upstream-v0229--gsq-rco-iq3_s-8-december-2026).
 
 - **v0.2.28 (`Qwen4-35B UD-IQ4_XS`, 5 Dec 2026):** Upstream `--spec 2` `127.4 tok/s` → Fork MTP `214.8 tok/s` sampled (`241.8` greedy) → DFlash2 Q8 `270.7` greedy (`310.9` `<think>`, peak `435.0`); Loop `T=2` + DFlash2 `163.8` (`214.4` `<think>`, `296.1` `loop_passes=1` bypass); 4K/16K/32K prefill `2.77K/4.00K/4.29K → 5.93K/6.39K/6.35K`. Details: [docs/RX7900XTX.md](docs/RX7900XTX.md#qwen4-35b-a3b-q4_lite-ud-iq4_xs-on-rx-7900-xtx-5-december-2026).
 - **v0.2.27 (`Flash-Next 125B`, 3 alternating rounds, 5 Dec 2026):** Short chat `89.6 → 111.3 tok/s` (`+24.2%`, EXL3 **114.5** `+27.8%`), TTFT `0.40 → 0.29 s`, 4K `1,845 → 2,175 tok/s` (`+17.9%`), 16K `3,422 → 3,573 tok/s`, agent `100.2 → 112.2 tok/s` (EXL3 **113.7**). Report: [2026-12-05-0.2.27](docs/bench-results/2026-12-05-community-rx-7900-xtx-gfx1100-0.2.27/).

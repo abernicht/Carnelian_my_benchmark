@@ -1,12 +1,12 @@
 # AI Agent Setup Guide — Carnelian (RX 7900 XTX)
 
-Use this runbook when a user asks an AI coding agent (Claude Code, Codex, Antigravity, Cursor, OpenCode, etc.) to install, build, download models for, and launch **Carnelian** (`v0.2.29` / engine `0.1.77`) on a Linux machine with an **AMD Radeon RX 7900 XTX (`gfx1100`, 24 GB)**.
+Use this runbook when a user asks an AI coding agent (Claude Code, Codex, Antigravity, Cursor, OpenCode, etc.) to install, build, download models for, and launch **Carnelian** (`v0.2.32` / engine `0.1.82`) on a Linux machine with an **AMD Radeon RX 7900 XTX (`gfx1100`, 24 GB)**.
 
-> **Recommended default stack:** **Qwen4-35B-A3B `GSQ-RCO IQ3_S` + `Q8_0` n-gram + DFlash2 Q8** (`100%` of the `10,240` experts VRAM-resident in `12.22 GiB`, full **262K `int8` KV cache** in VRAM, **`5.3 GiB` free VRAM** post-load, **`301.7 tok/s`** direct median / **`347.0 tok/s`** N=6 peak / **`357.1 tok/s`** 64K needle decode, **`5.36K / 6.27K tok/s`** 4K/16K cold prefill).
+> **Recommended default stack:** **Qwen4-35B-A3B `GSQ-RCO IQ3_S` + `Q8_0` n-gram + DFlash2 Q8** (`100%` of the `10,240` experts VRAM-resident in `12.22 GiB`, full **262K `int8` KV cache** in VRAM, **`5.3 GiB` free VRAM** post-load, **`301.9 tok/s`** direct median / **`351.4 tok/s`** N=6 peak / **`387.7 tok/s`** 64K needle decode, **`5.71K`** steady 4K / **`6.24K tok/s`** 16K cold prefill; **`6.74K`** with opt-in `STRATA_GDN_CHUNKED=1`).
 >
-> - For reasoning-heavy (`<think>`) workloads, **Dec 7 MTP (`blk.40`, `mtp-rt-native`)** hits **`308.1 tok/s`** `<think>` median (`329.8` peak, bit-exact) and **`5.51K / 6.22K tok/s`** 4K/16K prefill (`5.1 GiB` free VRAM).
+> - For reasoning-heavy (`<think>`) workloads, **Dec 7 MTP (`blk.40`, `mtp-rt-native`)** hits **`311.7 tok/s`** `<think>` median (`334.8` peak, bit-exact) and **`6.21K tok/s`** 16K prefill (`5.1 GiB` free VRAM).
 > - Keep Loop Transformer (`--loop on`) **off by default** unless the user explicitly asks for it.
-> - All core `gfx1100` defaults (`STRATA_NH_IQD=1`, `STRATA_Q6_RDNA_WIDE=1`, `STRATA_IQ_NT=2`, `STRATA_DF2_NT=1`, `STRATA_SH_STREAM=1`, `STRATA_SIDE_MIXER=2`, `STRATA_ATTN_PRE75=1`, `STRATA_DF_PLE=1`, `STRATA_PF_LEAN_ISSUE=1`, `STRATA_ONE_TOKEN_COMMIT=1`) are **enabled automatically** on `q4_lite` Linux HIP builds — no giant env block needed.
+> - All core `gfx1100` defaults (`STRATA_HIP_WAVE32_KERNELS=ON`, `STRATA_NH_IQD=1`, `STRATA_Q6_RDNA_WIDE=1`, `STRATA_IQ_NT=2`, `STRATA_DF2_NT=1`, `STRATA_SH_STREAM=1`, `STRATA_SIDE_MIXER=2`, `STRATA_ATTN_PRE75=1`, `STRATA_DF_PLE=1`, `STRATA_PF_LEAN_ISSUE=1`, `STRATA_ONE_TOKEN_COMMIT=1`) are **enabled automatically** on `q4_lite` Linux HIP `gfx1100` builds — no giant env block needed.
 
 ---
 
@@ -66,7 +66,7 @@ cmake -S engine -B build-q4-hip -G Ninja \
   "-DCMAKE_HIP_FLAGS=-DSTRATA_HIP_EXP_LAYOUTS -DSTRATA_HIP_MMVQ_IL"
 cmake --build build-q4-hip --target strata -j"$(nproc)"
 
-# Confirm version (0.1.77+)
+# Confirm version (0.1.82+)
 ./build-q4-hip/strata --version
 ```
 

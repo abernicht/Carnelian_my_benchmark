@@ -4,7 +4,7 @@ Raw results and short reports from measurement runs, one folder per run, named b
 the Strata version, hardware and method of its own day, and none is a statement about a later release. Current numbers are in the
 [docs](../README.md) and the [README](../../README.md); how to measure is in [BENCHMARK_PROTOCOL.md](../BENCHMARK_PROTOCOL.md).
 
-This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 183 folders and 3 loose files, 2610 files in all.
+This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 192 folders and 3 loose files, 2731 files in all.
 
 
 ## 2026-09
@@ -156,8 +156,15 @@ This page is built by `python tools/bench_results_index.py` (`--check` fails whe
 | [2026-10-12-community-gfx1103](2026-10-12-community-gfx1103/) | Radeon 780M (gfx1103) on ROCm 10.1: dot4 + WMMA + a hipBLASLt table (2026-10-12) | 23 |
 | [2026-10-12-hc-persist-gfx1030](2026-10-12-hc-persist-gfx1030/) | STRATA_HC_PERSIST=1: the verifier's hyper-connection read as one persistent kernel (gfx1030) | 2 |
 | [2026-10-12-p40-sm61-kernels](2026-10-12-p40-sm61-kernels/) | Tesla P40 (sm_61): wide dequantization, the dense GEMMs as cublasSgemm (opt-in), expert mode 8 and a matvec table (2026-10-12) | 16 |
+| [2026-10-13-community-rx-7900-xtx-gfx1100-exact-speedups](2026-10-13-community-rx-7900-xtx-gfx1100-exact-speedups/) | gfx1100: bit-exact decode and prompt-path speedups (before / after) | 17 |
+| [2026-10-13-community-rx-7900-xtx-gfx1100-gu-exact](2026-10-13-community-rx-7900-xtx-gfx1100-gu-exact/) | (no Markdown page) | 12 |
+| [2026-10-14-community-rx-7900-xtx-gfx1100-0.1.44](2026-10-14-community-rx-7900-xtx-gfx1100-0.1.44/) | (no Markdown page) | 6 |
+| [2026-10-14-community-rx-7900-xtx-gfx1100-0.1.44-cum](2026-10-14-community-rx-7900-xtx-gfx1100-0.1.44-cum/) | (no Markdown page) | 6 |
 | [2026-10-20-0.2.1-bench](2026-10-20-0.2.1-bench/) | First real strata bench run on the released 0.2.1 (terminal 0.2.1, engine 0.1.46 cuda12 Linux packages) | 43 |
 | [2026-10-20-0.2.1-idle-gpu](2026-10-20-0.2.1-idle-gpu/) | The idle GPUs (proposal 2507-0): what the existing switches do on NVIDIA | 15 |
+| [2026-10-24-community-rx-7900-xtx-gfx1100-0.2.4](2026-10-24-community-rx-7900-xtx-gfx1100-0.2.4/) | (no Markdown page) | 6 |
+| [2026-10-24-community-rx-7900-xtx-gfx1100-speed](2026-10-24-community-rx-7900-xtx-gfx1100-speed/) | (no Markdown page) | 6 |
+| [2026-10-25-community-rx-7900-xtx-gfx1100-exl3](2026-10-25-community-rx-7900-xtx-gfx1100-exl3/) | EXL3 2.68 experts against IQ3_S, RX 7900 XTX (gfx1100) | 37 |
 
 ## 2026-11
 
@@ -193,6 +200,7 @@ This page is built by `python tools/bench_results_index.py` (`--check` fails whe
 | [2026-12-04-community-rtx-4090-qwen4-35b-a3b-iq3-xxs-iq3xxs](2026-12-04-community-rtx-4090-qwen4-35b-a3b-iq3-xxs-iq3xxs/) | Community benchmark on NVIDIA GeForce RTX 4090 | 2 |
 | [2026-12-05-community-3x-rtx-2080-ti-layer-split](2026-12-05-community-3x-rtx-2080-ti-layer-split/) | Community benchmark: 3x RTX 2080 Ti (11 GB), layer split auto vs a tuned split | 11 |
 | [2026-12-05-community-instinct-mi50-qwen4](2026-12-05-community-instinct-mi50-qwen4/) | Community benchmark on Radeon Instinct MI50 32GB | 3 |
+| [2026-12-05-community-rx-7900-xtx-gfx1100-0.2.27](2026-12-05-community-rx-7900-xtx-gfx1100-0.2.27/) | Sync to upstream v0.2.27, RX 7900 XTX (gfx1100) | 28 |
 | [2026-12-05-community-rx-9070-xt-linux-hip](2026-12-05-community-rx-9070-xt-linux-hip/) | Community benchmark on AMD Radeon RX 9070 XT (16 GiB, Linux HIP) | 73 |
 | [2026-12-05-standard-rtx-4070-ti-20261205T231329Z-f17b1dd2](2026-12-05-standard-rtx-4070-ti-20261205T231329Z-f17b1dd2/) | Strata standard benchmark: NVIDIA GeForce RTX 4070 Ti | 10 |
 | [2026-12-06-community-arc-b390-igpu-qwen4-ud-q4-k-xl](2026-12-06-community-arc-b390-igpu-qwen4-ud-q4-k-xl/) | [Benchmark] LattePanda Sigma 2 (Arc B390 iGPU, Panther Lake, 61 GB shared LPDDR5, Linux) / Qwen4-35B-A3B UD-Q4_K_XL / Community — 262K context on a... | 1 |
@@ -209,6 +217,7 @@ This page is built by `python tools/bench_results_index.py` (`--check` fails whe
 | [2026-12-06-standard-gtx-1080-ti-plus-quadro-p6000-9147f80d](2026-12-06-standard-gtx-1080-ti-plus-quadro-p6000-9147f80d/) | Strata standard benchmark: NVIDIA GeForce GTX 1080 Ti, Quadro P6000 | 7 |
 | [2026-12-06-standard-rtx-3090-qwen4-ultra](2026-12-06-standard-rtx-3090-qwen4-ultra/) | [Benchmark] Qwen4-35B-A3B Ultra on RTX 3090 (Ampere, sm_86): standard results + Loop silently off when model_name is changed | 1 |
 | [2026-12-06-standard-rtx-4070-ti-20261206T084831Z-8a415bcd](2026-12-06-standard-rtx-4070-ti-20261206T084831Z-8a415bcd/) | Strata standard benchmark: NVIDIA GeForce RTX 4070 Ti | 9 |
+| [2026-12-09-community-rx-7900-xtx-qwen4-35b-128k](2026-12-09-community-rx-7900-xtx-qwen4-35b-128k/) | Community benchmark on AMD Radeon RX 7900 XTX | 3 |
 
 ## Loose files
 

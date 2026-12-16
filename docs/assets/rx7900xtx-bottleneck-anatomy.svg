@@ -60,7 +60,7 @@
 <rect x="0.6" y="0.6" width="1118.8" height="360.8" rx="15.5" fill="none" stroke="#2a3241" stroke-width="1.2"/>
 <rect x="28" y="22" width="524" height="314" rx="12" fill="#141922" stroke="#2a3241" stroke-width="1"/>
 <text x="46" y="48" class="f" font-size="13.8" font-weight="700" fill="#f0f6fc">Qwen4-35B · Per-Stage VRAM Bandwidth</text>
-<text x="46" y="65" class="f" font-size="10.7" fill="#8b949e">Measured % of 940.3 GB/s RO ceiling (4 GiB nt) · big ops stream high; tiny ops hit barrier latency</text>
+<text x="46" y="65" class="f" font-size="10.7" fill="#8b949e">Measured % of 940.3 GB/s RO ceiling (4 GiB nt) · WAVE32 + IQ_NT drop verify to 7.83 ms</text>
 <line x1="46" y1="75" x2="534" y2="75" stroke="#1f2633" stroke-width="1"/>
 <text x="46" y="100.5" class="m" font-size="10" fill="#c9d1d9">MoE VRAM hits (IQ_NT)</text>
 <rect x="184" y="89.0" width="172" height="15" rx="3.5" fill="#1c222e"/>
@@ -76,7 +76,7 @@
 <rect x="184" y="139.0" width="172" height="15" rx="3.5" fill="#1c222e"/>
 <rect x="184" y="139.0" width="94.8" height="15" rx="3.5" fill="url(#mtpGrad)"/>
 <text x="400" y="150.5" text-anchor="end" class="m" font-size="10.2" font-weight="700" fill="#38bdf8">55.1%</text>
-<text x="534" y="150.5" text-anchor="end" class="m" font-size="9.4" fill="#8b949e">518 GB/s · 1.12 ms</text>
+<text x="534" y="150.5" text-anchor="end" class="m" font-size="9.4" fill="#8b949e">518 GB/s · 1.13 ms</text>
 <text x="46" y="175.5" class="m" font-size="10" fill="#c9d1d9">QSA attention (10L)</text>
 <rect x="184" y="164.0" width="172" height="15" rx="3.5" fill="#1c222e"/>
 <rect x="184" y="164.0" width="49.4" height="15" rx="3.5" fill="url(#ambGrad)"/>
@@ -103,34 +103,34 @@
 <text x="400" y="275.5" text-anchor="end" class="m" font-size="10.2" font-weight="700" fill="#fb7185">7.3%</text>
 <text x="534" y="275.5" text-anchor="end" class="m" font-size="9.4" fill="#8b949e">69 GB/s · 0.61 ms</text>
 <rect x="46" y="296" width="488" height="25" rx="6" fill="#1a1f2b" stroke="#2a3241" stroke-width="0.9"/>
-<text x="290.0" y="312" text-anchor="middle" class="m" font-size="9.8" fill="#c9d1d9">ver(T) = <tspan fill="#fda4af" font-weight="700">6.122</tspan> + <tspan fill="#6ee7b7" font-weight="700">0.581·T ms</tspan>  ·  ~3.66 ms barrier floor  ·  327 W / 2000 MHz fclk</text>
+<text x="290.0" y="312" text-anchor="middle" class="m" font-size="9.8" fill="#c9d1d9">v0.2.32 DFlash2 win = <tspan fill="#6ee7b7" font-weight="700">8.96 ms</tspan> (<tspan fill="#fda4af" font-weight="700">7.83 ver + 1.13 dft</tspan>) · 327 W / 2000 MHz fclk</text>
 <rect x="568" y="22" width="524" height="314" rx="12" fill="#141922" stroke="#2a3241" stroke-width="1"/>
-<text x="586" y="48" class="f" font-size="13.8" font-weight="700" fill="#f0f6fc">Flash-Next 125B · 21.09 ms Window Anatomy</text>
-<text x="586" y="65" class="f" font-size="10.7" fill="#8b949e">DFlash2 Q4 @ 9,194 VRAM slots (93.1% hit) · where each millisecond goes</text>
+<text x="586" y="48" class="f" font-size="13.8" font-weight="700" fill="#f0f6fc">Flash-Next 125B · 20.89 ms Window Anatomy</text>
+<text x="586" y="65" class="f" font-size="10.7" fill="#8b949e">DFlash2 Q4 @ 9,194 VRAM slots (93.1% hit) · EXL3 2.68 reaches 20.27 ms / 149.1 tok/s</text>
 <line x1="586" y1="75" x2="1074" y2="75" stroke="#1f2633" stroke-width="1"/>
-<rect x="586.0" y="90" width="303.3" height="34" rx="6" fill="#38bdf8"/>
-<text x="738.3" y="111.0" text-anchor="middle" class="m" font-size="10.2" font-weight="800" fill="#0b1117">GPU 62%</text>
-<rect x="890.5" y="90" width="115.9" height="34" rx="0" fill="#f97316"/>
-<text x="949.1" y="111.0" text-anchor="middle" class="m" font-size="10.2" font-weight="800" fill="#0b1117">CPU 24%</text>
-<rect x="1007.6" y="90" width="38.8" height="34" rx="0" fill="#34d399"/>
-<text x="1027.6" y="111.0" text-anchor="middle" class="m" font-size="10.2" font-weight="800" fill="#0b1117">8%</text>
+<rect x="586.0" y="90" width="300.4" height="34" rx="6" fill="#38bdf8"/>
+<text x="736.8" y="111.0" text-anchor="middle" class="m" font-size="10.2" font-weight="800" fill="#0b1117">GPU 62%</text>
+<rect x="887.6" y="90" width="118.4" height="34" rx="0" fill="#f97316"/>
+<text x="947.4" y="111.0" text-anchor="middle" class="m" font-size="10.2" font-weight="800" fill="#0b1117">CPU 25%</text>
+<rect x="1007.1" y="90" width="39.3" height="34" rx="0" fill="#34d399"/>
+<text x="1027.4" y="111.0" text-anchor="middle" class="m" font-size="10.2" font-weight="800" fill="#0b1117">8%</text>
 <rect x="1047.6" y="90" width="24.2" height="34" rx="0" fill="#a78bfa"/>
 <rect x="1073.0" y="90" width="1.5" height="34" rx="6" fill="#64748b"/>
 <rect x="586" y="138" width="488" height="32" rx="6" fill="#181e29" stroke="#1f2633" stroke-width="1"/>
 <rect x="592" y="144" width="4.5" height="20" rx="2.2" fill="#38bdf8"/>
 <text x="605" y="152.5" class="f" font-size="11" font-weight="700" fill="#f0f6fc">GPU-reach wait</text>
-<text x="1066" y="152.5" text-anchor="end" class="m" font-size="10" font-weight="700" fill="#38bdf8">12.6–13.4 ms · 62%</text>
-<text x="605" y="164.5" class="f" font-size="9.4" fill="#8b949e">48-layer verify  ·  stock 327 W TDP / 2000 MHz fclk</text>
+<text x="1066" y="152.5" text-anchor="end" class="m" font-size="10" font-weight="700" fill="#38bdf8">12.4–13.1 ms · 62%</text>
+<text x="605" y="164.5" class="f" font-size="9.4" fill="#8b949e">48-layer verify (WAVE32 DPP) · 327 W TDP / 2000 MHz fclk</text>
 <rect x="586" y="176" width="488" height="32" rx="6" fill="#181e29" stroke="#1f2633" stroke-width="1"/>
 <rect x="592" y="182" width="4.5" height="20" rx="2.2" fill="#f97316"/>
 <text x="605" y="190.5" class="f" font-size="11" font-weight="700" fill="#f0f6fc">CPU AVX-512 misses</text>
-<text x="1066" y="190.5" text-anchor="end" class="m" font-size="10" font-weight="700" fill="#f97316">4.0–6.3 ms · 24%</text>
-<text x="605" y="202.5" class="f" font-size="9.4" fill="#8b949e">~2.7 experts/layer  ·  93.1% VRAM cache hit rate</text>
+<text x="1066" y="190.5" text-anchor="end" class="m" font-size="10" font-weight="700" fill="#f97316">4.0–6.3 ms · 25%</text>
+<text x="605" y="202.5" class="f" font-size="9.4" fill="#8b949e">~2.7 experts/layer · 93.1% IQ3_S / 95.2% EXL3 cache hit</text>
 <rect x="586" y="214" width="488" height="32" rx="6" fill="#181e29" stroke="#1f2633" stroke-width="1"/>
 <rect x="592" y="220" width="4.5" height="20" rx="2.2" fill="#34d399"/>
 <text x="605" y="228.5" class="f" font-size="11" font-weight="700" fill="#f0f6fc">DFlash2 draft Q4</text>
 <text x="1066" y="228.5" text-anchor="end" class="m" font-size="10" font-weight="700" fill="#34d399">1.73 ms · 8%</text>
-<text x="605" y="240.5" class="f" font-size="9.4" fill="#8b949e">324 MiB Q4_0 + Q4sel pack  ·  --spec 6, conf 0.50</text>
+<text x="605" y="240.5" class="f" font-size="9.4" fill="#8b949e">324 MiB Q4_0 + Q4sel pack · --spec 6, conf 0.50</text>
 <rect x="586" y="252" width="488" height="32" rx="6" fill="#181e29" stroke="#1f2633" stroke-width="1"/>
 <rect x="592" y="258" width="4.5" height="20" rx="2.2" fill="#a78bfa"/>
 <text x="605" y="266.5" class="f" font-size="11" font-weight="700" fill="#f0f6fc">Sync adapt wait</text>

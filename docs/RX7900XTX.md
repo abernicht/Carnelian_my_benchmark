@@ -12,6 +12,26 @@ Measured on: RX 7900 XTX 24 GB (gfx1100), Ryzen 7 9800X3D, 62 GiB RAM, Linux 7.2
 
 ## Results
 
+### Sync to upstream v0.2.32 — GSQ-RCO `IQ3_S` & `EXL3 2.68` (16 December 2026)
+
+Fast-forwarded `rx7900xtx` (`v2026.12.1` + PRs #3–#9, including PR #8's 62-row Qwen4 `gfx1100` hipBLASLt tuning table), merged upstream Strata `v0.2.32` (`16d6fc8db`, 577 commits, engine `0.1.82`), and promoted upstream's `-DSTRATA_HIP_WAVE32_KERNELS=ON` (`STRATA_IQ_W32` + `STRATA_IQ_W32_DPP` + `iq_sync_lds`) to default ON on `gfx1100` after verifying bit-exactness across both models (`N=6` fixed greedy panel, 256 tok, `--prompt-cache 0`, stock `327 W` TDP, idle host):
+
+| Model (`GSQ-RCO IQ3_S` / `EXL3`) | Mode | Direct Decode | `<think>` Decode | Cold Prefill (4K / 16K) | VRAM Experts / Free | Needle Retrieval |
+| --- | --- | ---: | ---: | ---: | ---: | :---: |
+| **Qwen4-35B-A3B** + `Q8_0` n-gram | **MTP** (`mtp-rt-native`, `--spec 5`) | **292.5** *(pk 346.7)* | **311.7** *(pk 334.8, bit-exact)* | 4,998 *(5,706‡)* / **6,208** tok/s | 10,240/10,240 · 5.1 GiB | — |
+| **Qwen4-35B-A3B** + `Q8_0` n-gram | **DFlash2 Q8** (`--spec 6`, conf `0.40`, lc `3`) | **301.9** *(pk **351.4**)* | **302.3** *(pk 349.4)* | 4,896 *(5,706‡)* / **6,244** tok/s* | 10,240/10,240 · **5.3 GiB** | **64K (387.7 t/s) & 250K (322.0 t/s) PASS** |
+| **Flash-Next 125B** (`IQ3_S`) | **MTP** (`--spec 5`) | **134.4** *(pk 147.3)* | **128.0** *(pk 149.9)* | **2,099 / 3,397** tok/s* | 8,925/24,576 · 0.81 GiB | — |
+| **Flash-Next 125B** (`IQ3_S`) | **DFlash2 Q4** (`q4-q4sel`, `--spec 6`, conf `0.50`, lc `3`) | **143.5** *(pk 155.4)* | **133.3** *(pk **166.3**)* | 1,953 / 3,105 tok/s | **9,194**/24,576 · 0.65 GiB | **64K (3,587 pf / 116.8 dec) PASS** |
+| **Flash-Next 125B** (`EXL3 2.68`) | **DFlash2 Q4** (`q4-q4sel`, `--spec 6`, `PF_RING=512`) | **149.1** *(pk **166.9**)* | — | **2,316** / 2,872 tok/s | **11,641**/24,576 (`95.2%` hit) · 0.76 GiB | — |
+
+*\*Opt-in `STRATA_GDN_CHUNKED=1` lifts Qwen4-35B 16K prefill to **6,741 tok/s** (`99.0%` of the `6,810` practical ceiling; 4K `5,242–5,309` first-call) and Flash-Next MTP to **2,168 / 3,573 tok/s** (DFlash2 `144.1` dec, `2,026 / 3,255` pf). ‡PR #8's 62-row hipBLASLt table pays a one-time `~70 ms` lazy Tensile code-object load on the very first 4K prompt (`4,896 tok/s`); every subsequent unique cold 4K prompt (`--prompt-cache 0`) hits **5,706 tok/s** (`5,775` engine-measured).*
+
+Merge fixes & new gains verified on `v0.2.32`:
+- **`STRATA_HIP_WAVE32_KERNELS=ON` default on `gfx1100`** (`engine/cmake/hip_backend.cmake`, `engine/src/kernels/cuda/iq_kernels.cu`): enables RDNA3 DPP warp/subwarp butterflies (`permlanex16` + `update_dpp`), 1-cycle `v_perm_b32` / `v_mul_i32_i24` sign & scale math, and LDS-only staging barriers (`hip_lds_barrier`) alongside Carnelian's `HIP_NT`. C-X-C gains: Qwen4 MTP `<think>` **`308.2 → 311.7 tok/s` (`+1.12%`, bit-exact)**, MTP direct **`289.5 → 293.2` (`+1.28%`, bit-exact)**, DFlash2 `<think>` **`299.3 → 301.6` (`+0.77%`, bit-exact)**, DFlash2 verify **`7.94 → 7.83 ms` (`8.96 ms/win`, peak `351.4`)**; Flash-Next MTP direct **`133.5 → 135.0` (`+1.13%`, bit-exact)**, DFlash2 verify **`18.49 → 18.28 ms`**.
+- **Preserved `-DSTRATA_HIP_MMVQ_IL` `gfx1100` `cc=110` tables** (`engine/src/kernels/cuda/native_mmvq.cu`): caught and fixed an auto-merged upstream change in `il_cc()` / `il_arch_ok()` that disabled `native_mmvq_il` on HIP unless `STRATA_HIP_MMVQ_IL=1` was set in the environment and hardcoded `cc=80` (bypassing `kIlRows_110` / `kIlpRows_110`).
+- **Unified v6 EXL3 + Q4S expert layout & CPU stubs** (`engine/src/kernels/cpu/expert_layout.cpp`, `native_expert.cpp`, `engine/src/core/gfx11_extra_test.cpp`): kept EXL3 alongside upstream's `.strata` Q4S under layout v6 and added `!STRATA_NATIVE_EXPERTS` `exl3c::` stubs so `tools/check --only cmake-cpu` links and passes **219/219** CTest cases cleanly.
+- **Correctness & parity gates:** `dflash2_ring_test` bitwise PASS on both Q8 and Q4 packs; **48/48 bit-exact** `STRATA_CPU_PARITY=1` placement parity (`8000` vs `2000` slots, and `w32on` vs `w32off`) on both Flash-Next `IQ3_S` and `EXL3 2.68`; Loop `T=2` + DFlash2 Q8 smoke PASS; Qwen4-35B Phase C bit-identical on all 12 first-token logits vs pre-sync `v0.2.29` (PPL `3.780 → 3.764`, `-0.42%`); Flash-Next Phase C `12/12` top-1 match vs untouched `v0.2.29` (short mean KLD `0.00010`, PPL `3.825 → 3.837`, `+0.31%`).
+
 ### Sync to upstream v0.2.29 — GSQ-RCO `IQ3_S` (8 December 2026)
 
 Merged upstream Strata `v0.2.29` (`3f72fa282`, engine `0.1.77`, commit `a006788fe`) and optimized both **Qwen4-35B-A3B `GSQ-RCO IQ3_S`** (`+ Q8_0` n-gram, `100%` VRAM-resident `10,240/10,240` experts in `12.22 GiB`, full `262K int8` KV) and **Qwen3.8-Flash-Next 125B `GSQ-RCO IQ3_S`** (`9,194/24,576` experts resident, `93.1%` hit, `32K/262K` KV streaming) on idle host (`N=6` fixed greedy panel, 256 tok, `--prompt-cache 0`, stock `327 W` TDP, `940.3 GB/s` non-temporal / `919 GB/s` cached RO VRAM BW on 4 GiB random read):
