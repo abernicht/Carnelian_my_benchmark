@@ -63,6 +63,7 @@ Prefix your PR or issue title with its area, such as `[Engine]`, `[Benchmark]`, 
 | `py-tools` | `pytest terminal/tools/test_*.py tools/test_*.py` |
 | `host-typecheck`, `host-test`, `host-build` | `npm run typecheck`, `npm test`, `npm run build` in `app/host` |
 | `cmake-cpu` | CMake `cpu-check` preset configure, build, and CTest |
+| `cmake-metal`, `cuda-compile`, `hip-compile` | Engine compile/link checks for Metal (macOS), CUDA, and AMD HIP (marked "not run" where the toolkit is missing) |
 | `snapshot`, `docs` | Config snapshot (Node 24+) and documentation/manifest checks |
 
 Do not rely only on the test file next to your edit, because changes to defaults or model tables affect tests across `terminal/tests`, `terminal/serve`, and `app/host`. Never delete or skip a failing test to make a run pass. If you touch C++ or HIP engine files, rebuild every affected target (`build-q4-hip` for Qwen4 `q4_lite` and `build-hip` for Flash-Next 125B) before requesting review.

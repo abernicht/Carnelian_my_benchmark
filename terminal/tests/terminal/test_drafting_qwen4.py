@@ -101,9 +101,18 @@ class Qwen4Dflash2PinAndOfferTests(unittest.TestCase):
                 self.assertEqual(sup_s.level, expected_level, arch)
                 self.assertEqual(sup_g.level, expected_level, arch)
 
-            # Pre-Turing NVIDIA (V100 sm_70) and non-CUDA/non-HIP backends are never offered;
+            # Intel Arc SYCL is offered when the installed SYCL engine carries Qwen4 DFlash2 capability
+            for arch in ("bmg-g31", "acm-g10"):
+                sup_sy_s = drafting.qwen4_hardware_support("sycl", [arch], "qwen4-35b-a3b-compact", engine=q4_new, strata_tier=True)
+                sup_sy_g = drafting.qwen4_hardware_support("sycl", [arch], "qwen4-35b-a3b-ud-q4_k_xl", engine=gguf_new, strata_tier=False)
+                self.assertTrue(sup_sy_s.can_run, arch)
+                self.assertTrue(sup_sy_g.can_run, arch)
+                self.assertFalse(drafting.qwen4_hardware_support("sycl", [arch], "qwen4-35b-a3b-compact", engine=q4_old, strata_tier=True).can_run, arch)
+                self.assertFalse(drafting.qwen4_hardware_support("sycl", [arch], "qwen4-35b-a3b-ud-q4_k_xl", engine=gguf_old, strata_tier=False).can_run, arch)
+
+            # Pre-Turing NVIDIA (V100 sm_70) and Metal backends are never offered;
             # AMD HIP is offered for GGUF builds with a capable `strata` binary, not `.strata` tiers (`strata-q4-lite`).
-            for be, arch in (("cuda", "sm_70"), ("cuda", "sm_61"), ("metal", "apple"), ("sycl", "arc_a")):
+            for be, arch in (("cuda", "sm_70"), ("cuda", "sm_61"), ("metal", "apple")):
                 self.assertFalse(drafting.qwen4_hardware_support(be, [arch], "qwen4-35b-a3b-compact", engine=q4_new, strata_tier=True).can_run, (be, arch))
                 self.assertFalse(drafting.qwen4_hardware_support(be, [arch], "qwen4-35b-a3b-ud-q4_k_xl", engine=gguf_new, strata_tier=False).can_run, (be, arch))
                 self.assertFalse(qwen4_family.dflash2_ready("Compact", be, [arch], components=root / "none"), (be, arch))
@@ -293,13 +302,13 @@ class Qwen4Dflash2ServerArgvTests(unittest.TestCase):
             self.assertIn("--mtp-draft-vocab", argv_s)
             self.assertNotIn("--parallel", argv_s)
 
-            # Explicit parallel > 1 on strata-q4-lite falls back cleanly to MTP
+            # Explicit parallel > 1 on strata-q4-lite (AMD: the only backend that still has it, owner 2026-12-14) falls back cleanly to MTP
             with (
                 mock.patch.object(drafting, "hardware_for", return_value=("cuda", ["sm_120"])),
                 mock.patch.object(qwen4_family, "card_vram_gib", return_value=24.0),
                 mock.patch.object(qwen4_family, "parallel_offered", return_value=True),
             ):
-                argv_s_par = qwen4_kind.strata_engine_args({**cfg_strata, "parallel": 4}, str(q4_exe), announce=False)
+                argv_s_par = qwen4_kind.strata_engine_args({**cfg_strata, "parallel": 4, "backend": "hip"}, str(q4_exe), announce=False)
             self.assertNotIn("--draft", argv_s_par)
             self.assertIn("--mtp", argv_s_par)
             self.assertEqual(argv_s_par[argv_s_par.index("--parallel") + 1], "4")

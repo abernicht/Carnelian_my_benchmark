@@ -55,21 +55,32 @@ int main() {
         const auto ex_win = gfx11_discrete_exact_env(g, false, true);
         const auto wm     = gfx11_discrete_wmma_env(g, false);
 #if defined(STRATA_Q4_OPT)
-        CHECK(ex_lin.size() == 30);
-        CHECK(ex_win.size() == 30);
-        CHECK(wm.size() == 13);
+        CHECK(ex_lin.size() == 36);
+        CHECK(ex_win.size() == 36);
+        CHECK(wm.size() == 15);
         CHECK(has_kv(ex_lin, "STRATA_QFUSE_HC_LOCAL", "0"));
         CHECK(has_kv(ex_lin, "STRATA_GRUP_WIDE_G", "2"));
+        CHECK(has_kv(ex_lin, "STRATA_ATTN_PRE75", "1"));
+        CHECK(has_kv(ex_lin, "STRATA_DF_PLE", "1"));
+        CHECK(has_kv(ex_lin, "STRATA_PF_LEAN_ISSUE", "1"));
+        CHECK(has_kv(ex_lin, "STRATA_ONE_TOKEN_COMMIT", "1"));
+        CHECK(has_kv(ex_lin, "STRATA_IQ_NT", "2"));
+        CHECK(has_kv(ex_lin, "STRATA_DF2_NT", "1"));
         CHECK(has_kv(ex_lin, "STRATA_SH_STREAM", "1"));
         CHECK(has_kv(ex_lin, "STRATA_SIDE_MIXER", "2"));
         CHECK(!has_kv(ex_win, "STRATA_SH_STREAM", "1"));
         CHECK(!has_kv(ex_win, "STRATA_SIDE_MIXER", "2"));
 #else
-        CHECK(ex_lin.size() == 24);
-        CHECK(ex_win.size() == 26);
-        CHECK(wm.size() == 12);
+        CHECK(ex_lin.size() == 25);
+        CHECK(ex_win.size() == 27);
+        CHECK(wm.size() == 15);
+        CHECK(has_kv(ex_lin, "STRATA_ATTN_LANECELL", "0"));
+        CHECK(has_kv(ex_lin, "STRATA_QFUSE_HC_LOCAL", "0"));
         CHECK(!has_kv(ex_lin, "STRATA_SH_STREAM", "1"));
 #endif
+        CHECK(has_kv(wm, "STRATA_PF_HCDOWN", "1"));
+        CHECK(has_kv(wm, "STRATA_NH_IQD", "1"));
+        CHECK(has_kv(wm, "STRATA_Q6_RDNA_WIDE", "1"));
         CHECK(has_kv(ex_lin, "STRATA_GDN_HEAD", "1"));
         CHECK(has_kv(ex_lin, "STRATA_GDN_PP", "2"));
         CHECK(has_kv(ex_lin, "STRATA_EXPERT_V2", "1"));

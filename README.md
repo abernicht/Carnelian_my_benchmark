@@ -172,7 +172,7 @@ Use the parity build (`build-sexp`) with `STRATA_CPU_PARITY=1` and `STRATA_PREFI
 
 1. **Card-specific tuning:** Includes a Tensile-tuned `gfx1100` kernel and Linux ROCm defaults validated on one RX 7900 XTX (`docs/RX7900XTX.md`).
 2. **Opt-in CPU/GPU parity (`-DSTRATA_SWIGLU_SEXP`):** Keeps CPU expert rows bit-identical to GPU kernels across placements (`AVX-512` required; shifts baseline PPL once `4.425 → 4.469`).
-3. **Fast release cadence:** Tracks upstream Strata (`v0.2.29`) cleanly; everything is MIT licensed for upstream reuse.
+3. **Fast release cadence:** Tracks upstream Strata (`v0.2.32`) cleanly; everything is MIT licensed for upstream reuse.
 
 </details>
 

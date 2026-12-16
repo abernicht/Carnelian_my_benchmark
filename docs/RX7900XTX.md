@@ -548,7 +548,7 @@ nothing) - most likely its non-expert weights (6-7 bits) against the GGUF's.
 | Agent session, writes answers | 104.1 tokens/s | 113.5 tokens/s | **+9.0%** |
 
 Engine `7c5de68d` for both (the settings of parts 1-7), only `--pack` differs; every EXL3 round beat every IQ3_S
-round in every row. Report: [bench/results/2026-10-25-...-exl3](../bench/results/2026-10-25-community-rx-7900-xtx-gfx1100-exl3/).
+round in every row. Report: [bench-results/2026-10-25-...-exl3](bench-results/2026-10-25-community-rx-7900-xtx-gfx1100-exl3/).
 
 Also checked before the LAN server moved to it: the real server code for 5 soak rounds (chats plain and streamed, a
 6-turn conversation, 8K-32K prompts, an image, a tool call, parallel requests; no errors), and a hang that only the
