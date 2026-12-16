@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 284" width="1120" height="284" role="img" aria-label="Carnelian — RX 7900 XTX fork of Strata v0.2.32">
+<defs>
+  <style>
+    .f { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .m { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; font-variant-ligatures: none; }
+  </style>
+  <clipPath id="roundClip"><rect width="1120" height="284" rx="16"/></clipPath>
+  <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#0d1117"/>
+    <stop offset="100%" stop-color="#111622"/>
+  </linearGradient>
+  <linearGradient id="carnGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#f43f5e"/>
+    <stop offset="50%" stop-color="#ea580c"/>
+    <stop offset="100%" stop-color="#f59e0b"/>
+  </linearGradient>
+  <linearGradient id="carnLine" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#e11d48"/>
+    <stop offset="55%" stop-color="#f97316"/>
+    <stop offset="100%" stop-color="#fbbf24"/>
+  </linearGradient>
+  <linearGradient id="df2Grad" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#059669"/>
+    <stop offset="100%" stop-color="#34d399"/>
+  </linearGradient>
+  <linearGradient id="mtpGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#0284c7"/>
+    <stop offset="100%" stop-color="#38bdf8"/>
+  </linearGradient>
+  <linearGradient id="optGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#7c3aed"/>
+    <stop offset="100%" stop-color="#c084fc"/>
+  </linearGradient>
+  <linearGradient id="ambGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#d97706"/>
+    <stop offset="100%" stop-color="#fbbf24"/>
+  </linearGradient>
+  <linearGradient id="redGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#be123c"/>
+    <stop offset="100%" stop-color="#fb7185"/>
+  </linearGradient>
+  <linearGradient id="peakGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#10b981"/>
+    <stop offset="55%" stop-color="#6366f1"/>
+    <stop offset="100%" stop-color="#ec4899"/>
+  </linearGradient>
+  <radialGradient id="glowL" cx="14%" cy="15%" r="55%">
+    <stop offset="0%" stop-color="#e11d48" stop-opacity="0.16"/>
+    <stop offset="100%" stop-color="#e11d48" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="glowR" cx="88%" cy="20%" r="48%">
+    <stop offset="0%" stop-color="#f97316" stop-opacity="0.12"/>
+    <stop offset="100%" stop-color="#f97316" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+<g clip-path="url(#roundClip)">
+  <rect width="1120" height="284" fill="url(#bgGrad)"/>
+  <rect width="1120" height="284" fill="url(#glowL)"/>
+  <rect width="1120" height="284" fill="url(#glowR)"/>
+  <rect x="0" y="0" width="1120" height="4" fill="url(#carnLine)"/>
+</g>
+<rect x="0.6" y="0.6" width="1118.8" height="282.8" rx="15.5" fill="none" stroke="#2a3241" stroke-width="1.2"/>
+<g transform="translate(34, 34)">
+  <rect width="62" height="62" rx="14" fill="#1b1519" stroke="#f43f5e" stroke-opacity="0.45" stroke-width="1.2"/>
+  <polygon points="31,9 51,23 44,50 18,50 11,23" fill="url(#carnGrad)"/>
+  <polygon points="31,9 41,23 31,34 21,23" fill="#ffe4e6" fill-opacity="0.34"/>
+  <polygon points="31,9 51,23 41,23" fill="#ffffff" fill-opacity="0.16"/>
+  <polygon points="11,23 21,23 18,50" fill="#000000" fill-opacity="0.18"/>
+  <polygon points="41,23 51,23 44,50" fill="#000000" fill-opacity="0.28"/>
+  <polygon points="21,23 31,34 41,23 44,50 18,50" fill="#7f1d1d" fill-opacity="0.18"/>
+</g>
+<text x="114" y="64" class="f" font-size="34" font-weight="800" fill="#f0f6fc" letter-spacing="-0.5">Carnelian</text>
+<text x="114" y="88" class="f" font-size="14.5" fill="#c9d1d9">High-speed AMD RX 7900 XTX (<tspan class="m" font-size="13" fill="#fda4af">gfx1100</tspan>) fork of Strata · Linux ROCm · Open Source</text>
+<rect x="686" y="42" width="86" height="26" rx="13.0" fill="#2d141d" stroke="#e11d48" stroke-width="1"/><text x="729.0" y="58.7" text-anchor="middle" class="m" font-size="10.6" font-weight="600" fill="#fda4af">v0.2.32</text>
+<rect x="782" y="42" width="138" height="26" rx="13.0" fill="#1e1633" stroke="#7c3aed" stroke-width="1"/><text x="851.0" y="58.6" text-anchor="middle" class="m" font-size="10.4" font-weight="600" fill="#c4b5fd">WAVE32 + WMMA</text>
+<rect x="930" y="42" width="156" height="26" rx="13.0" fill="#0d2820" stroke="#059669" stroke-width="1"/><text x="1008.0" y="58.6" text-anchor="middle" class="m" font-size="10.4" font-weight="600" fill="#6ee7b7">250K INT8 KV PASS</text>
+<text x="1086" y="89" text-anchor="end" class="m" font-size="10.8" fill="#8b949e">GSQ-RCO IQ3_S &amp; EXL3 · RX 7900 XTX 24 GB · 9800X3D · 327 W</text>
+<line x1="34" y1="118" x2="1086" y2="118" stroke="#2a3241" stroke-width="1"/>
+<clipPath id="kc0"><rect x="34.0" y="138" width="250" height="114" rx="12"/></clipPath>
+<g clip-path="url(#kc0)"><rect x="34.0" y="138" width="250" height="114" fill="#141922"/><rect x="34.0" y="138" width="250" height="3" fill="#38bdf8"/></g>
+<rect x="34.0" y="138" width="250" height="114" rx="12" fill="none" stroke="#2a3241" stroke-width="1"/>
+<text x="50.0" y="168" class="f" font-size="11.6" font-weight="600" fill="#8b949e">Qwen4-35B · &lt;think&gt;</text>
+<rect x="208.0" y="155.5" width="62" height="17" rx="8.5" fill="#0b2232" stroke="#0284c7" stroke-width="1"/><text x="239.0" y="167.1" text-anchor="middle" class="m" font-size="8.8" font-weight="600" fill="#7dd3fc">pk 334.8</text>
+<text x="50.0" y="207" class="m" font-size="32" font-weight="800" fill="#f0f6fc">311.7<tspan dx="5" font-size="13.5" font-weight="600" fill="#38bdf8">tok/s</tspan></text>
+<rect x="48.0" y="220" width="222" height="21" rx="6" fill="#0b2232" stroke="#0284c7" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="159.0" y="234.2" text-anchor="middle" class="m" font-size="9.7" fill="#38bdf8">+18.2% · MTP · bit-exact</text>
+<clipPath id="kc1"><rect x="301.3" y="138" width="250" height="114" rx="12"/></clipPath>
+<g clip-path="url(#kc1)"><rect x="301.3" y="138" width="250" height="114" fill="#141922"/><rect x="301.3" y="138" width="250" height="3" fill="#34d399"/></g>
+<rect x="301.3" y="138" width="250" height="114" rx="12" fill="none" stroke="#2a3241" stroke-width="1"/>
+<text x="317.3" y="168" class="f" font-size="11.6" font-weight="600" fill="#8b949e">Qwen4-35B · Direct</text>
+<rect x="475.3299999999999" y="155.5" width="62" height="17" rx="8.5" fill="#2d1224" stroke="#db2777" stroke-width="1"/><text x="506.3" y="167.1" text-anchor="middle" class="m" font-size="8.8" font-weight="600" fill="#f9a8d4">pk 351.4</text>
+<text x="317.3" y="207" class="m" font-size="32" font-weight="800" fill="#f0f6fc">301.9<tspan dx="5" font-size="13.5" font-weight="600" fill="#34d399">tok/s</tspan></text>
+<rect x="315.3" y="220" width="222" height="21" rx="6" fill="#0a251e" stroke="#059669" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="426.3" y="234.2" text-anchor="middle" class="m" font-size="9.7" fill="#34d399">+21.6% · DF2 · 64K 387.7</text>
+<clipPath id="kc2"><rect x="568.7" y="138" width="250" height="114" rx="12"/></clipPath>
+<g clip-path="url(#kc2)"><rect x="568.7" y="138" width="250" height="114" fill="#141922"/><rect x="568.7" y="138" width="250" height="3" fill="#fb923c"/></g>
+<rect x="568.7" y="138" width="250" height="114" rx="12" fill="none" stroke="#2a3241" stroke-width="1"/>
+<text x="584.7" y="168" class="f" font-size="11.6" font-weight="600" fill="#8b949e">Flash-Next 125B · Direct</text>
+<rect x="742.66" y="155.5" width="62" height="17" rx="8.5" fill="#2a190d" stroke="#ea580c" stroke-width="1"/><text x="773.7" y="167.1" text-anchor="middle" class="m" font-size="8.8" font-weight="600" fill="#fdba74">pk 166.9</text>
+<text x="584.7" y="207" class="m" font-size="32" font-weight="800" fill="#f0f6fc">149.1<tspan dx="5" font-size="13.5" font-weight="600" fill="#fb923c">tok/s</tspan></text>
+<rect x="582.7" y="220" width="222" height="21" rx="6" fill="#2a190d" stroke="#ea580c" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="693.7" y="234.2" text-anchor="middle" class="m" font-size="9.7" fill="#fb923c">EXL3 149.1 · IQ3_S 143.5</text>
+<clipPath id="kc3"><rect x="836.0" y="138" width="250" height="114" rx="12"/></clipPath>
+<g clip-path="url(#kc3)"><rect x="836.0" y="138" width="250" height="114" fill="#141922"/><rect x="836.0" y="138" width="250" height="3" fill="#a78bfa"/></g>
+<rect x="836.0" y="138" width="250" height="114" rx="12" fill="none" stroke="#2a3241" stroke-width="1"/>
+<text x="852.0" y="168" class="f" font-size="11.6" font-weight="600" fill="#8b949e">Qwen4-35B · Cold Prefill</text>
+<rect x="1009.99" y="155.5" width="62" height="17" rx="8.5" fill="#1d1431" stroke="#7c3aed" stroke-width="1"/><text x="1041.0" y="167.1" text-anchor="middle" class="m" font-size="8.8" font-weight="600" fill="#c4b5fd">99% ceil</text>
+<text x="852.0" y="207" class="m" font-size="32" font-weight="800" fill="#f0f6fc">6.74K<tspan dx="5" font-size="13.5" font-weight="600" fill="#a78bfa">16K pf</tspan></text>
+<rect x="850.0" y="220" width="222" height="21" rx="6" fill="#1d1431" stroke="#7c3aed" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="961.0" y="234.2" text-anchor="middle" class="m" font-size="9.7" fill="#a78bfa">4K 5.71K · 16K 6.24–6.74K</text>
+</svg>

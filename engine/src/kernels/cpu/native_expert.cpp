@@ -413,6 +413,35 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
         f.h_bytes = (size_t) n_ff * sizeof(float);
         return true;
     }
+#if defined(STRATA_HAVE_Q4S)
+    // Q4S (.strata v1.1/v1.2 per-expert S_K + FWHT-128 float activations): synthetic type id kNativeTypeQ4s (150),
+    // bypassing ggml type tables (like tq_supported). Per-expert codes and offsets live in Q4sBlobHeader; the rows are
+    // q4s_cpu.cpp's.
+    if (gu_type == strata::core::kNativeTypeQ4s || d_type == strata::core::kNativeTypeQ4s) {
+        if (gu_type != strata::core::kNativeTypeQ4s || d_type != strata::core::kNativeTypeQ4s) {
+            err = "native experts: Q4S type 150 must be used for both gate/up and down";
+            return false;
+        }
+        if (n_embd <= 0 || n_ff <= 0 || (n_embd % 256) != 0 || (n_ff % 256) != 0) {
+            err = "native experts: Q4S geometry must be multiples of 256";
+            return false;
+        }
+        f = NativeFmt{};
+        f.gu_type = strata::core::kNativeTypeQ4s;
+        f.d_type = strata::core::kNativeTypeQ4s;
+        f.gu_act = strata::core::kNativeTypeQ4s;
+        f.d_act = strata::core::kNativeTypeQ4s;
+        f.n_embd = n_embd;
+        f.n_ff = n_ff;
+        f.act_bytes = (size_t) n_embd * sizeof(float);
+        f.h_bytes = (size_t) n_ff * sizeof(float);
+        if (f.act_bytes > kNativeActBytes || f.h_bytes > kNativeHBytes) {
+            err = "native experts: Q4S float activation larger than the pool's buffers";
+            return false;
+        }
+        return true;
+    }
+#endif
     // The trellis types (Gyro, ggml types 144-146) are not in a ggml built from upstream (and an upstream ggml indexes its
     // type table by the id, so asking it about 144 reads past the table): their geometry and activation format (Q8_0)
     // are known here, and their rows run on tq_cpu.hpp.
@@ -619,6 +648,13 @@ void act_dump_record(int layer, int kind, const float* v, int64_t n) {
 
 void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
     if (f.exl3_gu) { std::memcpy(dst, x, f.act_bytes); return; }   // EXL3: F32, rotated per expert (exl3_cpu.hpp)
+#if defined(STRATA_HAVE_Q4S)
+    if (f.gu_type == strata::core::kNativeTypeQ4s) {
+        if (act_dump().on) act_dump_record(f.layer, 0, x, f.n_embd);
+        q4s_rotate_act(x, static_cast<float*>(dst), f.n_embd);
+        return;
+    }
+#endif
     if (f.had_gu) {   // Hadamard-folded gate/up: quantize H (s * x), never x itself (hadamard.hpp)
         thread_local std::vector<float> tmp;
         tmp.assign(x, x + f.n_embd);
@@ -639,6 +675,13 @@ void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
 
 void native_quant_h(const NativeFmt& f, const float* h, void* dst) {
     if (f.exl3_d) { std::memcpy(dst, h, f.h_bytes); return; }
+#if defined(STRATA_HAVE_Q4S)
+    if (f.d_type == strata::core::kNativeTypeQ4s) {
+        if (act_dump().on) act_dump_record(f.layer, 1, h, f.n_ff);
+        q4s_rotate_act(h, static_cast<float*>(dst), f.n_ff);
+        return;
+    }
+#endif
     if (f.had_d) {
         thread_local std::vector<float> tmp;
         tmp.assign(h, h + f.n_ff);
@@ -687,6 +730,14 @@ void native_gu_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* co
         replica::gu_rows(f.gu_type, nt, blob, f.gu_row, f.up_off, reinterpret_cast<const replica::ActX* const*>(act), ff, r0, r1);
         return;
     }
+#if defined(STRATA_HAVE_Q4S)
+    if (f.gu_type == strata::core::kNativeTypeQ4s) {   // a blob with its 256-B Q4S header in front (q4s_cpu.cpp)
+        strata::core::Q4sBlobHeader hdr{};
+        std::memcpy(&hdr, blob, sizeof hdr);
+        q4s_gu_rows(f, hdr, blob + strata::core::kQ4sHeaderBytes, act, nt, ff, r0, r1);
+        return;
+    }
+#endif
     // the multi-token kernels decode the weights once for all tokens: 2.0-2.4x ggml-cpu at three tokens, no faster
     // at one (all are bound by the codebook lookups, ~5 GB/s per core), measured by native_expert_parity.  AVX-512
     // first, then the AVX-2 one (Zen 2/3, Intel 12th-14th gen).  STRATA_NO_IQ512 drops an AVX-512 CPU to the
@@ -934,6 +985,14 @@ void native_down_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* 
         replica::down_rows(f.d_type, nt, blob + f.down_off, f.d_row, reinterpret_cast<const replica::ActH* const*>(hq), out, r0, r1);
         return;
     }
+#if defined(STRATA_HAVE_Q4S)
+    if (f.d_type == strata::core::kNativeTypeQ4s) {
+        strata::core::Q4sBlobHeader hdr{};
+        std::memcpy(&hdr, blob, sizeof hdr);
+        q4s_down_rows(f, hdr, blob + strata::core::kQ4sHeaderBytes, hq, nt, out, r0, r1);
+        return;
+    }
+#endif
     // IQ4_NL down rows: the AVX-2 multi-token kernel decodes the nibbles and absolutises the weights once per
     // block instead of once per token; ggml-cpu's dot is single-token.  STRATA_NO_IQ4NL falls back to it.
     static const bool iq4nl_mt = std::getenv("STRATA_NO_IQ4NL") == nullptr;

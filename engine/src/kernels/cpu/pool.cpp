@@ -43,6 +43,7 @@
 namespace strata::kernels::cpu {
 
 namespace {
+std::atomic<MoeDownLoraHook> g_moe_down_lora_hook{nullptr};
 #if defined(__linux__) && defined(__GLIBC__)
 // The stall report (issue #29, #35) can show where every pool thread is: each one is sent SIGUSR2, and its handler writes its own call stack ("module(+offset) [address]", what
 // addr2line -e <module> +offset reads) to stderr.  Not async-signal-safe in theory, and it runs once, just before the abort of a process that is already lost.
@@ -1353,6 +1354,28 @@ void ExpertPool::native_rows(int e, int r0, int r1) {
     // the native row phases' work for expert `e` of the batch, rows [r0, r1) of its gate/up (mode 5) or down (mode 6)
     SplitBufMulti& sb = split_multi_[(size_t) e];
     const NativeFmt* const nfmt = mjobs_[e].fmt != nullptr ? mjobs_[e].fmt : nfmt_;   // 149-cold: same types and rows
+#if defined(STRATA_HAVE_Q4S)
+    if (nfmt->gu_type == strata::core::kNativeTypeQ4s) {
+        strata::core::Q4sBlobHeader hdr_copy{};
+        const strata::core::Q4sBlobHeader* hdr = mjobs_[e].q4s;
+        const uint8_t* body = mjobs_[e].blob;
+        if (hdr == nullptr) {
+            std::memcpy(&hdr_copy, mjobs_[e].blob, sizeof hdr_copy);
+            hdr = &hdr_copy;
+            body = mjobs_[e].blob + strata::core::kQ4sHeaderBytes;
+        }
+        if (mode_ == 5) {
+            float* ff[MAXT];
+            for (int t = 0; t < mjobs_[e].nt; ++t) ff[t] = sb.ff[t];
+            q4s_gu_rows(*nfmt, *hdr, body, mjobs_[e].nact, mjobs_[e].nt, ff, r0, r1);
+        } else {
+            const void* hq[MAXT];
+            for (int t = 0; t < mjobs_[e].nt; ++t) hq[t] = sb.hq[t];
+            q4s_down_rows(*nfmt, *hdr, body, hq, mjobs_[e].nt, mjobs_[e].out, r0, r1);
+        }
+        return;
+    }
+#endif
     if (mode_ == 5 && q2_native_kernels(nfmt->gu_type)) {
         // a native Q2_0 pack: gate and up rows on the Q2_0 kernels, then SwiGLU
         thread_local float gbuf[MAXT][FF], ubuf[MAXT][FF];
@@ -1503,6 +1526,19 @@ void ExpertPool::dep_task(int i) {
         const NativeFmt* const nfmt = mjobs_[e].fmt != nullptr ? mjobs_[e].fmt : nfmt_;
         float* ff[MAXT];
         for (int t = 0; t < mjobs_[e].nt; ++t) ff[t] = sb.ff[t];
+#if defined(STRATA_HAVE_Q4S)
+        if (nfmt->gu_type == strata::core::kNativeTypeQ4s) {
+            strata::core::Q4sBlobHeader hdr_copy{};
+            const strata::core::Q4sBlobHeader* hdr = mjobs_[e].q4s;
+            const uint8_t* body = mjobs_[e].blob;
+            if (hdr == nullptr) {
+                std::memcpy(&hdr_copy, mjobs_[e].blob, sizeof hdr_copy);
+                hdr = &hdr_copy;
+                body = mjobs_[e].blob + strata::core::kQ4sHeaderBytes;
+            }
+            q4s_gu_rows(*nfmt, *hdr, body, mjobs_[e].nact, mjobs_[e].nt, ff, r0, r1);
+        } else
+#endif
         if (narithmetic_ == NativeArithmetic::WindowInvariant)
             native_gu_rows_invariant(*nfmt, mjobs_[e].blob, mjobs_[e].nact, mjobs_[e].nt, ff, r0, r1);
         else
@@ -1527,6 +1563,19 @@ void ExpertPool::dep_task(int i) {
     const NativeFmt* const nfmt = mjobs_[e].fmt != nullptr ? mjobs_[e].fmt : nfmt_;
     const void* hq[MAXT];
     for (int t = 0; t < mjobs_[e].nt; ++t) hq[t] = sb.hq[t];
+#if defined(STRATA_HAVE_Q4S)
+    if (nfmt->d_type == strata::core::kNativeTypeQ4s) {
+        strata::core::Q4sBlobHeader hdr_copy{};
+        const strata::core::Q4sBlobHeader* hdr = mjobs_[e].q4s;
+        const uint8_t* body = mjobs_[e].blob;
+        if (hdr == nullptr) {
+            std::memcpy(&hdr_copy, mjobs_[e].blob, sizeof hdr_copy);
+            hdr = &hdr_copy;
+            body = mjobs_[e].blob + strata::core::kQ4sHeaderBytes;
+        }
+        q4s_down_rows(*nfmt, *hdr, body, hq, mjobs_[e].nt, mjobs_[e].out, r0, r1);
+    } else
+#endif
     if (narithmetic_ == NativeArithmetic::WindowInvariant)
         native_down_rows_invariant(*nfmt, mjobs_[e].blob, hq, mjobs_[e].nt, mjobs_[e].out, r0, r1);
     else
@@ -1694,20 +1743,25 @@ void ExpertPool::run_exl3(const NativeFmt& f, int nb) {
     ms_multi_down += std::chrono::duration<double, std::milli>(d - c).count();
 }
 
+void set_moe_down_lora_hook(MoeDownLoraHook fn) { g_moe_down_lora_hook.store(fn, std::memory_order_release); }
+MoeDownLoraHook moe_down_lora_hook() { return g_moe_down_lora_hook.load(std::memory_order_acquire); }
+
 void ExpertPool::run_split_multi_native(const NativeFmt& f, ExpertJobMulti* jobs, int n, NativeArithmetic arithmetic) {
     if (n <= 0) return;
     const auto t0 = std::chrono::steady_clock::now();
+    const MoeDownLoraHook lora_hook = g_moe_down_lora_hook.load(std::memory_order_acquire);
     // more distinct experts than buffers: run them in batches
     for (int b0 = 0; b0 < n; b0 += kMaxSplitMulti) {
         const int nb = (std::min)(kMaxSplitMulti, n - b0);
         mjobs_ = jobs + b0;
         nfmt_ = &f;
+        const bool lora_batch = (lora_hook != nullptr && mjobs_[0].lora_layer >= 0);
         if (f.exl3_gu) {   // EXL3: by 128-output blocks, each expert's inputs prepared once (exl3_cpu.hpp)
             run_exl3(f, nb);
             continue;
         }
         narithmetic_ = arithmetic;
-        if (dep_on_ && !static_slices_ && numa_n_ == 0 && n_ > 1 && !q2_native_kernels(f.gu_type) && (!q2_native_kernels(f.d_type) || cpu_parity())) {
+        if (dep_on_ && !lora_batch && !static_slices_ && numa_n_ == 0 && n_ > 1 && !q2_native_kernels(f.gu_type) && (!q2_native_kernels(f.d_type) || cpu_parity())) {
             // BW-G (STRATA_POOL_DEP=1): the whole layer call as one batch, no barrier between the phases (DepExpert, pool.hpp)
             const int per_phase = phase_tasks((int64_t) nb * f.n_ff);
             dep_nb_ = nb;
@@ -1737,6 +1791,15 @@ void ExpertPool::run_split_multi_native(const NativeFmt& f, ExpertJobMulti* jobs
         mrows_ = (int64_t) nb * f.n_embd;
         mtasks_ = static_slices_ ? n_ : numa_n_ > 0 ? numa_plan_phase((int) f.n_embd, nb) : phase_tasks(mrows_);
         run_phase(6, mtasks_, static_slices_);
+        if (lora_batch) {
+            for (int e = 0; e < nb; ++e) {
+                if (mjobs_[e].lora_layer < 0 || mjobs_[e].lora_expert < 0) continue;
+                for (int t = 0; t < mjobs_[e].nt; ++t) {
+                    lora_hook(mjobs_[e].lora_layer, mjobs_[e].lora_expert, split_multi_[(size_t) e].ff[t],
+                              mjobs_[e].out[t]);
+                }
+            }
+        }
         const auto d = std::chrono::steady_clock::now();
         ms_multi_gu += std::chrono::duration<double, std::milli>(b - a).count();
         ms_multi_q += std::chrono::duration<double, std::milli>(c - b).count();
@@ -1746,6 +1809,18 @@ void ExpertPool::run_split_multi_native(const NativeFmt& f, ExpertJobMulti* jobs
             dg_quant_ns_ += std::chrono::duration_cast<std::chrono::nanoseconds>(c - b).count();
         }
     }
+#if defined(STRATA_HAVE_Q4S)
+    if (f.gu_type == strata::core::kNativeTypeQ4s) {
+        for (int e = 0; e < n; ++e) {
+            if (jobs[e].q4s != nullptr) multi_bytes += (int64_t) jobs[e].q4s->body_bytes;
+            else if (jobs[e].blob != nullptr) {
+                strata::core::Q4sBlobHeader hdr{};
+                std::memcpy(&hdr, jobs[e].blob, sizeof hdr);
+                multi_bytes += (int64_t) hdr.body_bytes;
+            }
+        }
+    } else
+#endif
     multi_bytes += (int64_t) n * (int64_t) f.bytes;
     mode_ = 0;
     const auto t_end = std::chrono::steady_clock::now();

@@ -2347,6 +2347,9 @@ class StrataEngine:
                 first_at = time.time()
             pending.append(t)
         prompt, left = list(ids), int(max_new)
+        # Qwen4 pictures (strata-q4-lite): the engine reads them only as the single request (GEN, image= keys) while no slot runs, and refuses a
+        # BGEN with them.  Such a request waits for the running ones, and is not moved to a slot when another one arrives: that one waits.
+        pictures = bool(getattr(self, "q4s_engine", False) is True and (sampling or {}).get("strata_hy4_images"))
 
         def leg_keys() -> str:
             """The budget's hold counts what this pass still has: a leg that starts after `out` tokens of it holds the rest (at least one);
@@ -2359,7 +2362,7 @@ class StrataEngine:
         carry = {}          # #1869: the figures of the legs that ended in a hand-back to the solo path (the final DONE adds to them)
         yielded_legs = []    # prompt reads that gave way before producing output
         ok = yield from self._take_control(cancel, len(prompt), new=True,
-                                           prompt=prompt if (COALESCE_PREFILL > 1 and not embeddings) else None)
+                                           prompt=prompt if (COALESCE_PREFILL > 1 and not embeddings and not pictures) else None)
         if not ok:
             self._release_preslot(cancel)
             return
@@ -2387,11 +2390,31 @@ class StrataEngine:
                     lines_q, sq = self.lines, self.slot_q           # (it holds no slot of the engine before: nothing to lose)
                 with self.slot_cv:
                     alone = not any(self.slot_busy) and self.waiting == 0
+                    slots_idle = not any(self.slot_busy)
+                if pictures and not slots_idle:
+                    # it waits until no slot is in use, without the control lines (a read that gave way needs them to go on)
+                    self.ctl.release()
+                    holding = False
+                    beat = time.monotonic()
+                    while not slots_idle:
+                        deadline = getattr(cancel, "_strata_queue_deadline", None)
+                        if deadline is not None and time.monotonic() >= deadline:
+                            raise QueueWaitExpired("the inference queue wait deadline expired; retry later")
+                        if cancel.is_set():
+                            return
+                        with self.slot_cv:
+                            slots_idle = not any(self.slot_busy)
+                            if not slots_idle:
+                                self.slot_cv.wait(timeout=0.5 if deadline is None else min(0.5, max(0, deadline - time.monotonic())))
+                                slots_idle = not any(self.slot_busy)
+                        if time.monotonic() - beat >= 10.0:     # a heartbeat every 10 s, as _take_control's
+                            beat = time.monotonic()
+                            yield None
+                    continue                            # with the control lines again: is it still the only one?
                 if getattr(self, "inkling_engine", False) and self.batch > 1:
                     solo = alone and left > 1 and not embeddings and self._inkling_route(prompt) == 0
                 else:
-                    pic_solo = getattr(self, "q4s", False) and bool((sampling or {}).get("strata_hy4_images"))   # Qwen4 pictures (strata-q4-lite): the engine reads them as the single request (GEN, image= keys) while nothing else runs
-                    solo = alone and (left > 1 or pic_solo) and (pic_solo or not (not embeddings and self._turn_in_slot(prompt)))
+                    solo = pictures or (alone and left > 1 and not (not embeddings and self._turn_in_slot(prompt)))
                 if solo:
                     if getattr(self, "inkling_engine", False) and self.batch:
                         if (self.batch == 1 and not self._side_note_said and len(self.slot_held[0]) >= self.SIDE_REQUEST_MIN
@@ -2434,14 +2457,16 @@ class StrataEngine:
                                     self.slot_claims.add(reserved)
                             if reserved is not None:
                                 self._send_for(born, f"BYIELD {reserved}")
-                    for x in self._control(cancel, arrived, stop_when=others, on_quiet=give_way,
+                    for x in self._control(cancel, arrived, stop_when=None if pictures else others,
+                                           on_quiet=None if pictures else give_way,
                                            want_lp=want_lp, lines_q=lines_q):
                         while pending:
                             t = pending.pop(0)
                             out.append(t)
                             yield t
                         if x is None:                       # a heartbeat (False: a token, flushed above)
-                            give_way()
+                            if not pictures:
+                                give_way()
                             yield None
                     phase = "none"                          # its DONE is read
                     while pending:
@@ -3953,6 +3978,73 @@ def loop_think_id_args(cfg: dict, exe: str | None, tok) -> list[str]:
     return out
 
 
+def lora_args(cfg: dict, existing_args: list[str]) -> list[str]:
+    """Translate config keys ``lora`` / ``loras`` / ``lora_scale`` into engine ``--lora`` / ``--lora-scale`` flags.
+
+    ``lora`` or ``loras`` may be a single string ``"PATH[:SCALE]"``, a dict ``{"path": ..., "scale": ...}``,
+    or a list of strings/dicts for multi-LoRA stacking. Relative paths are resolved against ``cfg["cwd"]`` when set.
+    """
+    raw_items: list = []
+    for key in ("lora", "loras"):
+        val = cfg.get(key)
+        if val is None:
+            continue
+        if isinstance(val, (str, dict)):
+            raw_items.append(val)
+        elif isinstance(val, list):
+            raw_items.extend(val)
+        else:
+            raise ValueError(f'"{key}" must be a path string, object, or list of adapters, not {val!r}')
+    cwd = cfg.get("cwd") or ""
+
+    def _resolve_path(p: str) -> str:
+        if cwd and not os.path.isabs(p):
+            return os.path.abspath(os.path.join(cwd, p))
+        return p
+
+    out: list[str] = []
+    for item in raw_items:
+        if isinstance(item, str):
+            s = item.strip()
+            if not s:
+                continue
+            # If the raw string does not exist as-is and ends with ":<float>", split path and scale so
+            # relative paths can be resolved without losing the scale suffix.
+            if not os.path.exists(s) and ":" in s:
+                head, tail = s.rsplit(":", 1)
+                if head and not (len(head) == 1 and head.isalpha()):
+                    try:
+                        sc = float(tail)
+                    except ValueError:
+                        sc = None
+                    if sc is not None and math.isfinite(sc):
+                        out.extend(["--lora", f"{_resolve_path(head)}:{tail}"])
+                        continue
+            out.extend(["--lora", _resolve_path(s)])
+        elif isinstance(item, dict):
+            p = item.get("path")
+            if not isinstance(p, str) or not p.strip():
+                raise ValueError(f'"lora" entry dict must have a non-empty "path" string, got {item!r}')
+            rp = _resolve_path(p.strip())
+            if "scale" in item and item["scale"] is not None:
+                sc = item["scale"]
+                if isinstance(sc, bool) or not isinstance(sc, (int, float)) or not math.isfinite(sc):
+                    raise ValueError(f'"lora" entry "scale" must be a finite number, got {sc!r}')
+                out.extend(["--lora", f"{rp}:{float(sc):g}"])
+            else:
+                out.extend(["--lora", rp])
+        else:
+            raise ValueError(f'"lora" list entries must be strings or objects, not {item!r}')
+
+    lscale = cfg.get("lora_scale")
+    if lscale is not None:
+        if isinstance(lscale, bool) or not isinstance(lscale, (int, float)) or not math.isfinite(lscale):
+            raise ValueError(f'"lora_scale" must be a finite number, not {lscale!r}')
+        if "--lora-scale" not in existing_args:
+            out.extend(["--lora-scale", f"{float(lscale):g}"])
+    return out
+
+
 def apply_ready_timeout(cfg: dict) -> None:
     """The config's "engine_ready_s": how long a start may take before READY (default ENGINE_READY_S, 900).  A model of 300+ GB read
     from a slow disk needs more.  ValueError for anything but a number > 0."""
@@ -3991,6 +4083,11 @@ def drafting_vram_mib(cfg: dict, backend: str | None, archs) -> float | None:
         arch = str((list(archs or [""]) or [""])[0]).lower()
         if len(gl) > 1 or arch in HIP_IGPU_ARCHS or arch == "sm_121":
             return None
+        if backend == "sycl":                                # Intel Arc: an iGPU that shares the computer's memory counts as "not known" (Auto then starts plain, qwen4_fit.mtp_auto_off_build)
+            from serve.telemetry import gpu_reader
+            g = gpu_reader((gl or [0])[0], amd=False)
+            if g.ok() and (g.read() or {}).get("unified"):
+                return None
         got = gpu_vram_mib(gl or [0], hip=(backend == "hip"))
         return float(next(iter(got.values()))) if got else None
     except Exception:                                        # noqa: BLE001 - an unreadable card keeps the plain 0.35, never stops a start
@@ -4138,6 +4235,7 @@ def engine_args(cfg: dict, exe: str | None = None, *, announce: bool = True) -> 
             args += ["--vram-segment-mib", str(seg)]
     args += parallel_args(cfg, args)
     args += pool_cores_args(cfg, args)
+    args += lora_args(cfg, args)
     # Older engines and the SYCL engine can use the prompt cache but do not understand this checkpoint policy.
     if "--prompt-cache-spread" in args and binary and engine_has_text(binary, b"--prompt-cache-spread") is False:
         args = [arg for arg in args if arg != "--prompt-cache-spread"]
@@ -4444,6 +4542,8 @@ def child_env(cfg: dict, *, offline: bool = False) -> dict:
     qwen4_kind.with_exact_default_env(cfg, env)      # a .strata build on a matched Strix Halo / a gfx1100: the engine's EXACT switches (a name of the person's in the environment or the config wins, =0 too)
     if qwen4_kind.is_qwen4(cfg):                     # #8413: a Windows start of the GGUF build keeps RAM free for the system (STRATA_RAM_KEEP_GIB; a value of the person's stays)
         qwen4_kind.with_ram_keep_env(cfg, user_args.merge(list(cfg.get("args") or []), user_args.capture(cfg)), env)
+        qwen4_kind.with_batch_slot_env(cfg, user_args.merge(list(cfg.get("args") or []), user_args.capture(cfg)), env)      # a main-route tier with several requests at once: the slots' K/V grows on demand (the engine reserves the whole context per slot otherwise)
+        qwen4_kind.with_dense_arena_env(cfg, user_args.merge(list(cfg.get("args") or []), user_args.capture(cfg)), env)     # a main-route tier on NVIDIA: the dense projections in one VRAM slab (more expert slots)
     # #6497: honor an explicit CPU thread cap (`--pool-workers N` or `threads`) in OpenMP/BLAS runtimes too unless
     # the user already set OMP_NUM_THREADS explicitly.
     pw = _configured_pool_workers(cfg)
@@ -5076,10 +5176,10 @@ class Service:
 
     def has_vision(self) -> bool:
         """Whether this server can read images: either a separate vision encoder (Flash-Next)
-        or an in-process Hy4-Flash / Inkling-2-Mini engine that reported `images=1`."""
+        or an in-process Hy4-Flash / Inkling-2-Mini / Ling-3.2-Air / Qwen4 (strata-q4-lite) engine that reported `images=1`."""
         if self.vision is not None:
             return True
-        return bool((self.hy4 or self.inkling or getattr(self, "ling32", False)) and (getattr(self.engine, "info", None) or {}).get("images") == 1)
+        return bool((self.hy4 or self.inkling or getattr(self, "ling32", False) or getattr(self, "q4s", False)) and (getattr(self.engine, "info", None) or {}).get("images") == 1)
 
     def inkling_default_budget(self, effort) -> int:
         """Inkling's default thinking budget at a level: STRATA_INKLING_THINKING_BUDGET (or the config's inkling_thinking_budget) names one number
@@ -9994,6 +10094,11 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
                     help="looped adapter (opt-in): automatically run non-thinking requests (enable_thinking=false) with "
                          "stock single-pass (loop_passes=1) unless the request explicitly sets loop_passes "
                          "(also \"loop_direct_t1\": true in the config)")
+    ap.add_argument("--lora", action="append", default=None, metavar="PATH[:SCALE]",
+                    help="stackable PEFT dir/.safetensors or llama.cpp .gguf LoRA adapter (repeatable; optional :SCALE; "
+                         "also \"lora\" / \"loras\" in the config)")
+    ap.add_argument("--lora-scale", type=float, default=None, metavar="FLOAT",
+                    help="global scale multiplier applied to all --lora adapters (default 1.0; also \"lora_scale\" in the config)")
     launch_args = list(sys.argv[1:] if argv is None else argv)
     a = ap.parse_args(launch_args)
     if a.engine == "strata" and (_rt := rttime_limit_note()):   # #3238: say it before the first unexplained -9
@@ -10061,6 +10166,18 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
         if parallel_flag_conflicts(cfg):
             ap.error("--parallel conflicts with an explicit --batch/--slots in the saved engine args")
         cfg["parallel"] = a.parallel
+    if a.lora:
+        existing_loras = cfg.get("loras")
+        if existing_loras is None:
+            cfg["loras"] = list(a.lora)
+        elif isinstance(existing_loras, list):
+            cfg["loras"] = list(existing_loras) + list(a.lora)
+        else:
+            cfg["loras"] = [existing_loras, *a.lora]
+    if a.lora_scale is not None:
+        if not math.isfinite(a.lora_scale):
+            ap.error("--lora-scale must be a finite number")
+        cfg["lora_scale"] = a.lora_scale
     if a.batch_groups is not None:
         if a.batch_groups != "auto" and (not a.batch_groups.isdecimal() or int(a.batch_groups) < 1):
             ap.error("--batch-groups must be auto or a positive integer")

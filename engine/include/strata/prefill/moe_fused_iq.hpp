@@ -47,6 +47,9 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
 /// down runs on an F16 kernel; dm_f16_used() says which form the last call wrote (false on every other path), for moe_combine16.
 void want_dm_f16(bool on);
 bool dm_f16_used();
+/// True when the last experts_native call wrote FP16 rows (uint16_t [n, n_ff]) into `ha` (p1a / h11p / h12p);
+/// false when `ha` holds ActI8 (80 bytes per 64 values).
+bool ha_is_f16_used();
 /// STRATA_PF_P1A=1 on gfx1151 (HIP; a default on Windows gfx1151, false everywhere else): the K-quant layers may take moe_p1a.cu's kernels.
 bool p1a_wanted();
 /// For the next experts_native calls (when p1a_wanted()): the layer input as FP16 rows [token][n_embd] (nullptr: none) and the
