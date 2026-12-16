@@ -1,6 +1,6 @@
 # AI Agent Setup Guide — Carnelian (RX 7900 XTX)
 
-Use this runbook when a user asks an AI coding agent (Claude Code, Codex, Antigravity, Cursor, OpenCode, etc.) to install, build, download models for, and launch **Carnelian** (`v0.2.32` / engine `0.1.82`) on a Linux machine with an **AMD Radeon RX 7900 XTX (`gfx1100`, 24 GB)**.
+Use this runbook when a user asks an AI coding agent (Claude Code, Codex, Antigravity, Cursor, OpenCode, etc.) to install, build, download models for, and launch **Carnelian** (`2026.12.2`, Strata `v0.2.32` / engine `0.1.82`) on a Linux machine with an **AMD Radeon RX 7900 XTX (`gfx1100`, 24 GB)**.
 
 > **Recommended default stack:** **Qwen4-35B-A3B `GSQ-RCO IQ3_S` + `Q8_0` n-gram + DFlash2 Q8** (`100%` of the `10,240` experts VRAM-resident in `12.22 GiB`, full **262K `int8` KV cache** in VRAM, **`5.3 GiB` free VRAM** post-load, **`301.9 tok/s`** direct median / **`351.4 tok/s`** N=6 peak / **`387.7 tok/s`** 64K needle decode, **`5.71K`** steady 4K / **`6.24K tok/s`** 16K cold prefill; **`6.74K`** with opt-in `STRATA_GDN_CHUNKED=1`).
 >

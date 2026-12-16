@@ -12,7 +12,7 @@
   <a href="docs/VERSIONING.md">Versioning</a>
 </p>
 
-> **Carnelian** (`2026.12.1`) tunes [Strata](https://github.com/Niko1221/Strata) (`v0.2.32` / engine `0.1.82`) specifically for a single **AMD Radeon RX 7900 XTX** (`gfx1100`, 24 GB) on Linux + ROCm — adding fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`STRATA_NH_IQD`), smart Wave32 DPP `Q6_K` output-head dispatch (`STRATA_Q6_RDNA_WIDE`), Wave32 `IQ2/IQ3` DPP + non-temporal MoE decode (`STRATA_HIP_WAVE32_KERNELS` + `STRATA_IQ_NT`), **DFlash2** speculative decoding, **opt-in Loop Transformer** (`T=2`), and **EXL3 2.68 bpw** expert packs.
+> **Carnelian** (`2026.12.2`) tunes [Strata](https://github.com/Niko1221/Strata) (`v0.2.32` / engine `0.1.82`) specifically for a single **AMD Radeon RX 7900 XTX** (`gfx1100`, 24 GB) on Linux + ROCm — adding fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`STRATA_NH_IQD`), smart Wave32 DPP `Q6_K` output-head dispatch (`STRATA_Q6_RDNA_WIDE`), Wave32 `IQ2/IQ3` DPP + non-temporal MoE decode (`STRATA_HIP_WAVE32_KERNELS` + `STRATA_IQ_NT`), **DFlash2** speculative decoding, **opt-in Loop Transformer** (`T=2`), and **EXL3 2.68 bpw** expert packs.
 
 ---
 

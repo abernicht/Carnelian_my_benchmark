@@ -12,7 +12,7 @@ Measured on: RX 7900 XTX 24 GB (gfx1100), Ryzen 7 9800X3D, 62 GiB RAM, Linux 7.2
 
 ## Results
 
-### Sync to upstream v0.2.32 — GSQ-RCO `IQ3_S` & `EXL3 2.68` (16 December 2026)
+### Carnelian `2026.12.2` — Sync to upstream v0.2.32 (`GSQ-RCO IQ3_S` & `EXL3 2.68`, 16 December 2026)
 
 Fast-forwarded `rx7900xtx` (`v2026.12.1` + PRs #3–#9, including PR #8's 62-row Qwen4 `gfx1100` hipBLASLt tuning table), merged upstream Strata `v0.2.32` (`16d6fc8db`, 577 commits, engine `0.1.82`), and promoted upstream's `-DSTRATA_HIP_WAVE32_KERNELS=ON` (`STRATA_IQ_W32` + `STRATA_IQ_W32_DPP` + `iq_sync_lds`) to default ON on `gfx1100` after verifying bit-exactness across both models (`N=6` fixed greedy panel, 256 tok, `--prompt-cache 0`, stock `327 W` TDP, idle host):
 
