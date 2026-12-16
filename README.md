@@ -12,7 +12,21 @@
   <a href="docs/VERSIONING.md">Versioning</a>
 </p>
 
-> **Carnelian** (`2026.12.2`) tunes [Strata](https://github.com/Niko1221/Strata) (`v0.2.32` / engine `0.1.82`) specifically for a single **AMD Radeon RX 7900 XTX** (`gfx1100`, 24 GB) on Linux + ROCm — adding fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`STRATA_NH_IQD`), smart Wave32 DPP `Q6_K` output-head dispatch (`STRATA_Q6_RDNA_WIDE`), Wave32 `IQ2/IQ3` DPP + non-temporal MoE decode (`STRATA_HIP_WAVE32_KERNELS` + `STRATA_IQ_NT`), **DFlash2** speculative decoding, **stackable PEFT & GGUF LoRA adapters** (including 3D routed-expert `down_proj`), **opt-in Loop Transformer** (`T=2`), and **EXL3 2.68 bpw** expert packs.
+> **Carnelian** (`2026.12.3`) tunes [Strata](https://github.com/Niko1221/Strata) (`v0.2.32` / engine `0.1.82`) specifically for a single **AMD Radeon RX 7900 XTX** (`gfx1100`, 24 GB) on Linux + ROCm — adding fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`STRATA_NH_IQD`), smart Wave32 DPP `Q6_K` output-head dispatch (`STRATA_Q6_RDNA_WIDE`), Wave32 `IQ2/IQ3` DPP + non-temporal MoE decode (`STRATA_HIP_WAVE32_KERNELS` + `STRATA_IQ_NT`), **DFlash2** speculative decoding, **stackable PEFT & GGUF LoRA adapters** (including 3D routed-expert `down_proj`), **opt-in Loop Transformer** (`T=2`), and **EXL3 2.68 bpw** expert packs.
+
+<details>
+<summary><b>What's New in Carnelian 2026.12.3</b> — Stackable PEFT &amp; GGUF LoRAs + 4.4–5.1× faster LoRA kernels</summary>
+
+- **`2026.12.3` (16 Dec 2026) — Stackable PEFT & GGUF LoRAs (`--lora`):**
+  - First-class single-pass (`T=1`) LoRA support for **Hugging Face PEFT** (`.safetensors` + `adapter_config.json`) and **llama.cpp `.gguf`** adapters across all 13 dense projections, **3D routed-expert `down_proj`**, and `lm_head` — with rank-axis stacking (`--lora A --lora B:0.8`), automatic GDN splitting & V-head permutation, exact-zero pruning, DFlash2/MTP compatibility, CPU partial-residency fallback, and session-cache fingerprinting (**zero overhead & bit-identical when unloaded**).
+  - **Custom `gfx1100` LoRA runtime (zero `hipBLAS` / FP16 staging):** transposed `[rank, out_dim]` / `[E, rank, n_embd]` coalesced layouts, `STRATA_SIDE_MIXER=2` + `STRATA_SH_STREAM=1` kept active for all static LoRAs via 3 per-stream scratch slots (~96 KiB), single-launch `lora_gdn_ab_add_epilogue` & paired `lora_add_pair`, wave-portable BF16/FP16 prefill kernels restoring all 7 cat/BF16 GEMM fusions + FP16 `dm` (`want_dm_f16`), and a `kGdnQkv` prefill stride fix.
+  - **Measured RX 7900 XTX impact:** cuts 310-hook decode verify overhead **4.7×** (`+29.7% → +6.4%`) and 16K cold prefill overhead **4.4–5.1×** while freeing `14–58 MiB` VRAM — Pi-Agent v5 **`264.0 tok/s` / `5,912 pf16k`**, Pi-Agent + rockerBOO **`279.3 tok/s` / `5,887 pf16k`**, Pi-Agent + nchapman 3D MoE **`269.6 tok/s` / `5,821 pf16k`**, rockerBOO Heretic **`281.1 tok/s` / `6,223 pf16k`**. ([Details & full table](docs/RX7900XTX.md#carnelian-2026123--stackable-peft--gguf-lora-adapters-16-december-2026))
+- **`2026.12.2` (16 Dec 2026) — Sync to upstream Strata `v0.2.32` & Wave32 DPP default:**
+  - Merged 577 upstream commits (engine `0.1.82`), PR #8's 62-row Qwen4 `gfx1100` hipBLASLt tuning table (`5.71K` steady 4K cold prefill), and promoted `-DSTRATA_HIP_WAVE32_KERNELS=ON` to default on `gfx1100` (`+0.8–1.3%` bit-exact: Qwen4 MTP `<think>` **`311.7 tok/s`**, DFlash2 **`301.9 tok/s`** peak `351.4`, Flash-Next EXL3 **`149.1 tok/s`**). ([Details](docs/RX7900XTX.md#carnelian-2026122--sync-to-upstream-v0232-gsq-rco-iq3_s--exl3-268-16-december-2026))
+- **`2026.12.1` (8–9 Dec 2026) — `GSQ-RCO IQ3_S`, `STRATA_IQ_NT=2`, `STRATA_NH_IQD=1` & `STRATA_Q6_RDNA_WIDE=1`:**
+  - Initial CalVer Carnelian release synced to `v0.2.29` with fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`6.4×` faster 4K MoE), Wave32 DPP `Q6_K` output head (`758 GB/s`, `−398 MiB` VRAM), non-temporal `IQ2/IQ3` + DFlash2 loads (`+2.0–2.3%` bit-exact), DFlash2, Loop `T=2`, and EXL3 2.68 experts. ([Details](docs/RX7900XTX.md#sync-to-upstream-v0229--gsq-rco-iq3_s-8-december-2026))
+
+</details>
 
 ---
 
@@ -163,7 +177,7 @@ Measured on RX 7900 XTX (`Qwen4-35B-A3B GSQ-RCO IQ3_S`, DFlash2 Q8 `--spec 6`, 6
 | **Stacked: Pi-Agent v5 + rockerBOO Heretic** | **279.3 tok/s** *(341.4)* | `8.44 / 9.57 ms` | 4,727 / 5,887 tok/s | 5,330 MiB |
 | **Stacked: Pi-Agent v5 + nchapman Heretic** *(dense + 3D MoE)* | **269.6 tok/s** *(357.6)* | `8.71 / 9.85 ms` | 4,669 / 5,821 tok/s | 5,260 MiB |
 
-Details & parity checks: [docs/RX7900XTX.md](docs/RX7900XTX.md#stackable-peft--gguf-lora-adapters-16-december-2026).
+Details & parity checks: [docs/RX7900XTX.md](docs/RX7900XTX.md#carnelian-2026123--stackable-peft--gguf-lora-adapters-16-december-2026).
 
 #### Loop Transformer (`Qwen4-35B-A3B`, off by default)
 Carnelian enables Loop on AMD HIP GGUF (`("gguf", "hip"): True`), retains `STRATA_SIDE_MIXER=2` (`+6.9%` bit-exact), and pairs `T=2` (56 effective layers) with MTP (**156.3 tok/s**) or DFlash2 (**163.8** direct / **214.4** `<think>` / **267.5** peak tok/s on `UD-IQ4_XS`). Add `--loop on` or:

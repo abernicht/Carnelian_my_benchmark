@@ -32,7 +32,7 @@ Merge fixes & new gains verified on `v0.2.32`:
 - **Unified v6 EXL3 + Q4S expert layout & CPU stubs** (`engine/src/kernels/cpu/expert_layout.cpp`, `native_expert.cpp`, `engine/src/core/gfx11_extra_test.cpp`): kept EXL3 alongside upstream's `.strata` Q4S under layout v6 and added `!STRATA_NATIVE_EXPERTS` `exl3c::` stubs so `tools/check --only cmake-cpu` links and passes **219/219** CTest cases cleanly.
 - **Correctness & parity gates:** `dflash2_ring_test` bitwise PASS on both Q8 and Q4 packs; **48/48 bit-exact** `STRATA_CPU_PARITY=1` placement parity (`8000` vs `2000` slots, and `w32on` vs `w32off`) on both Flash-Next `IQ3_S` and `EXL3 2.68`; Loop `T=2` + DFlash2 Q8 smoke PASS; Qwen4-35B Phase C bit-identical on all 12 first-token logits vs pre-sync `v0.2.29` (PPL `3.780 → 3.764`, `-0.42%`); Flash-Next Phase C `12/12` top-1 match vs untouched `v0.2.29` (short mean KLD `0.00010`, PPL `3.825 → 3.837`, `+0.31%`).
 
-### Stackable PEFT & GGUF LoRA Adapters (16 December 2026)
+### Carnelian `2026.12.3` — Stackable PEFT & GGUF LoRA Adapters (16 December 2026)
 
 Added first-class single-pass (`T=1`) LoRA support completely decoupled from `STRATA_WITH_LOOP` (zero overhead and bit-identical when unloaded), supporting repeatable `--lora PATH[:SCALE]` and `--lora-scale F` on both `strata` CLI and `terminal/serve/server.py` (plus `"lora"` / `"loras"` / `"lora_scale"` config JSON keys):
 
