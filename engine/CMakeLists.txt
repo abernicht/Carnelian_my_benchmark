@@ -815,6 +815,10 @@ if(STRATA_BUILD_TESTS)
   add_executable(vram_guard_test tests/platform/vram_guard_test.cpp src/platform/vram_guard.cpp)
   target_include_directories(vram_guard_test PRIVATE include)
   add_test(NAME vram_guard_test COMMAND vram_guard_test)
+  # stackable PEFT (.safetensors) & llama.cpp (.gguf) LoRA loader, V-head permutation, 3D MoE, and rank-axis stacker (host only)
+  add_executable(lora_loader_test tests/core/lora_loader_test.cpp src/core/lora_loader.cpp)
+  target_include_directories(lora_loader_test PRIVATE include)
+  add_test(NAME lora_loader_test COMMAND lora_loader_test)
 endif()
 
 # ---- strata_plan ----------------------------------------------------------

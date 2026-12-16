@@ -182,6 +182,7 @@
 #endif
 #include "strata/program/pipe_probe.hpp"
 #include "strata/kernels/cvec.hpp"
+#include "strata/kernels/lora_adapter.hpp"
 #ifdef STRATA_WITH_LOOP
 #include "strata/kernels/loop_adapter.hpp"
 #endif
@@ -1381,6 +1382,9 @@ struct Options {
     int cvec_first = -1, cvec_last = -1;   ///< llama.cpp's defaults: 1 .. the last layer
     int cvec_mode = 1;                     ///< 0 = project, 1 = add (llama.cpp's default)
     int cvec_single = -1;                  ///< --cvec-dir single:L (project mode): layer L's direction everywhere
+    /// Stackable PEFT / GGUF LoRA adapters (strata/kernels/lora_adapter.hpp). Opt-in; zero overhead when empty.
+    std::vector<std::string> loras;        ///< --lora PATH[:SCALE] (repeatable; stacked along rank axis)
+    float lora_scale = 1.0f;               ///< --lora-scale F (global multiplier applied to all --lora adapters)
 #ifdef STRATA_WITH_LOOP
     /// Looped Qwen3.8-Flash-Next recurrent core adapter (strata/kernels/loop_adapter.hpp). Opt-in.
     std::string loop_adapter;              ///< --loop-adapter FILE (.safetensors, optional sibling .json)
@@ -1576,6 +1580,8 @@ void usage() {
                  "  --control-vector-layer-range A B  the layers it follows (inclusive; default 1 .. the last)\n"
                  "  --cvec-mode add|project  h += s v (default) or h -= s (h.v) v with v unit\n"
                  "  --cvec-dir per-layer|single:L  each layer's own direction (default) or layer L's everywhere (project)\n"
+                 "  --lora PATH[:SCALE]  stackable PEFT dir/.safetensors or llama.cpp .gguf LoRA adapter (repeatable; optional per-adapter scale, default 1.0)\n"
+                 "  --lora-scale F       global scale multiplier applied to all --lora adapters (default 1.0)\n"
 #ifdef STRATA_WITH_LOOP
                  "  --loop-adapter FILE  Looped Qwen3.8-Flash-Next recurrent adapter (.safetensors + optional sibling .json)\n"
                  "  --loop-passes N      recurrent core passes T when --loop-adapter is set (default 2; supports 2..8; 2..3 for the Qwen4 dual-coda file)\n"
@@ -4590,6 +4596,17 @@ int main(int argc, char** argv) {
             else if (d.rfind("single:", 0) == 0) o.cvec_single = std::atoi(d.c_str() + 7);
             else { std::fprintf(stderr, "--cvec-dir: per-layer or single:L, got '%s'\n", d.c_str()); return 2; }
         }
+        else if (a == "--lora") o.loras.push_back(next("--lora"));
+        else if (a == "--lora-scale") {
+            const char* s = next("--lora-scale");
+            char* end = nullptr;
+            const float v = std::strtof(s, &end);
+            if (!end || end == s || *end != '\0' || !std::isfinite(v)) {
+                std::fprintf(stderr, "--lora-scale: invalid float '%s'\n", s);
+                return 2;
+            }
+            o.lora_scale = v;
+        }
 #ifdef STRATA_WITH_LOOP
         else if (a == "--loop-adapter") o.loop_adapter = next("--loop-adapter");
         else if (a == "--loop-passes") o.loop_passes = std::atoi(next("--loop-passes"));
@@ -6578,6 +6595,62 @@ int main(int argc, char** argv) {
     // room; STRATA_STAGE_TRIM=0, STRATA_SPLIT_EARLY_OFF=1 or STRATA_SPILL_OFF=1 keeps the old path.
     // Dynamic drafter VRAM reserve: Q2_0 S2 stays at kDrafterMib (1000 MiB); larger native packs (e.g. Q4_0 / IQ4_NL:
     // ~1675 MiB) scale up by their extra expert bytes so layer-split sizing keeps accurate VRAM headroom.
+    struct LoraCleanup {
+        ~LoraCleanup() {
+            strata::kernels::cpu::set_moe_down_lora_hook(nullptr);
+            strata::kernels::lora_adapter_free();
+        }
+    } lora_cleanup;
+    if (!o.loras.empty()) {
+        std::vector<strata::kernels::LoraSpec> lspecs;
+        lspecs.reserve(o.loras.size());
+        for (const std::string& raw : o.loras) {
+            strata::kernels::LoraSpec sp;
+            std::string perr;
+            if (!strata::core::parse_lora_spec(raw, sp, perr)) {
+                std::fprintf(stderr, "strata generate: %s\n", perr.c_str());
+                return 2;
+            }
+            lspecs.push_back(std::move(sp));
+        }
+        strata::kernels::LoraModelGeom lgeom;
+        lgeom.n_layers = g.n_layers;
+        lgeom.n_embd = g.n_embd;
+        lgeom.n_vocab = g.n_vocab;
+        lgeom.n_head = g.n_head;
+        lgeom.n_head_kv = g.n_head_kv;
+        lgeom.head_dim = g.head_dim;
+        lgeom.qsa_interval = g.qsa_interval;
+        lgeom.ssm_state_size = g.ssm_state_size;
+        lgeom.ssm_k_heads = g.ssm_k_heads;
+        lgeom.ssm_v_heads = g.ssm_v_heads;
+        lgeom.ssm_conv_channels = g.ssm_conv_channels;
+        lgeom.ssm_value_dim = g.ssm_value_dim;
+        lgeom.n_expert = g.n_expert;
+        lgeom.n_ff = g.n_ff;
+        lgeom.n_ff_shexp = g.n_ff_shexp;
+        std::string lora_sum, lora_err;
+        if (!strata::kernels::lora_adapter_load(lspecs, o.lora_scale, lgeom, lora_sum, lora_err)) {
+            std::fprintf(stderr, "strata generate: %s\n", lora_err.c_str());
+            return 2;
+        }
+        if (strata::kernels::lora_adapter().total_moe_down_layers > 0) {
+            strata::kernels::cpu::set_moe_down_lora_hook(&strata::kernels::lora_moe_down_add_host);
+        }
+        std::fprintf(stderr, "strata generate: lora loaded (%s)\n", lora_sum.c_str());
+        for (const auto& ai : strata::kernels::lora_adapter().adapters) {
+            std::fprintf(stderr,
+                         "strata generate:   lora[%s] %s scale=%.4g r=%d (dense=%d moe_down=%d lm_head=%d zero_pruned=%d skipped=%d)\n",
+                         ai.format.c_str(), ai.path.c_str(), (double) (ai.user_scale * o.lora_scale), ai.max_rank,
+                         ai.dense_hooks, ai.moe_down_layers, ai.has_lm_head ? 1 : 0, ai.zero_pruned,
+                         ai.skipped_tensors);
+            if (!ai.skipped_examples.empty()) {
+                std::fprintf(stderr, "strata generate:     skipped examples:");
+                for (const auto& ex : ai.skipped_examples) std::fprintf(stderr, " %s", ex.c_str());
+                std::fprintf(stderr, "\n");
+            }
+        }
+    }
 #ifdef STRATA_WITH_LOOP
     if (!o.loop_adapter.empty()) {
         if (o.batch > 0) {
@@ -7674,6 +7747,10 @@ int main(int argc, char** argv) {
             return 1;
         }
 #endif
+        if (strata::kernels::lora_adapter().loaded() && !strata::kernels::lora_adapter_replicate(err)) {
+            std::fprintf(stderr, "strata generate: layer split, CUDA%d: %s\n", st.dev, err.c_str());
+            return 1;
+        }
         // --vision: this device's image-position table (the identity until a picture request), read by every rope
         // kernel its stage runs - set before any of its graphs is captured
         if (o.vision) {
@@ -12086,6 +12163,13 @@ int main(int argc, char** argv) {
                              "%lld that is %lld of %lld on the GPUs\n", o.peer_device, (long long) peer.resident(), peer.gib(),
                      std::chrono::duration<double>(Clock::now() - tp0).count(), (long long) xcache.slots(),
                      (long long) (peer.resident() + xcache.slots()), (long long) (g.n_layers * g.n_expert));
+        if (strata::kernels::lora_adapter().loaded() && strata::kernels::lora_adapter().total_moe_down_layers > 0) {
+            const strata::core::OnDevice on_peer_lora(o.peer_device);
+            if (!strata::kernels::lora_adapter_replicate(err)) {
+                std::fprintf(stderr, "strata generate: peer GPU %d: %s\n", o.peer_device, err.c_str());
+                return 1;
+            }
+        }
     }
 
     if (remote_opt && !remote_opt->init(err)) { std::fprintf(stderr, "strata generate: %s\n", err.c_str()); return 1; }
@@ -12454,10 +12538,15 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "strata generate: session is up (engine %s)\n", STRATA_VERSION);
 #endif
     auto run_head = [&](void* stream) -> bool {
+        bool ok = false;
         if (!native_head.loaded())
-            return strata::core::lm_head(wt, g, ss.block, d_logits, stream, err);
-        return strata::core::lm_head_mix(wt, g, ss.block, stream, err) &&
-               native_head.run(ss.block.mixed, d_logits, stream, err);
+            ok = strata::core::lm_head(wt, g, ss.block, d_logits, stream, err);
+        else
+            ok = strata::core::lm_head_mix(wt, g, ss.block, stream, err) &&
+                 native_head.run(ss.block.mixed, d_logits, stream, err);
+        if (ok && strata::kernels::lora_adapter().has_lm_head())
+            strata::kernels::lora_add_lm_head(ss.block.mixed, (int) g.n_embd, d_logits, (int) n_vocab, 1, stream);
+        return ok;
     };
     float* d_emb = nullptr;
     if (cudaMalloc(&d_emb, (size_t) g.n_embd * 4) != cudaSuccess) {
@@ -16453,6 +16542,11 @@ int main(int argc, char** argv) {
                     c.switches.push_back({"loop_core_end", lad.core_end});
                 }
 #endif
+                if (strata::kernels::lora_adapter().loaded()) {
+                    const uint64_t fp = strata::kernels::lora_adapter().fingerprint;
+                    c.switches.push_back({"lora_fp_lo", (int64_t) (uint32_t) (fp & 0xffffffffull)});
+                    c.switches.push_back({"lora_fp_hi", (int64_t) (uint32_t) (fp >> 32)});
+                }
                 config_fp = strata::core::session_config_fingerprint(c);
             }
             id.model = *model_fp;

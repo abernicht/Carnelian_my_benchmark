@@ -12,7 +12,7 @@
   <a href="docs/VERSIONING.md">Versioning</a>
 </p>
 
-> **Carnelian** (`2026.12.2`) tunes [Strata](https://github.com/Niko1221/Strata) (`v0.2.32` / engine `0.1.82`) specifically for a single **AMD Radeon RX 7900 XTX** (`gfx1100`, 24 GB) on Linux + ROCm — adding fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`STRATA_NH_IQD`), smart Wave32 DPP `Q6_K` output-head dispatch (`STRATA_Q6_RDNA_WIDE`), Wave32 `IQ2/IQ3` DPP + non-temporal MoE decode (`STRATA_HIP_WAVE32_KERNELS` + `STRATA_IQ_NT`), **DFlash2** speculative decoding, **opt-in Loop Transformer** (`T=2`), and **EXL3 2.68 bpw** expert packs.
+> **Carnelian** (`2026.12.2`) tunes [Strata](https://github.com/Niko1221/Strata) (`v0.2.32` / engine `0.1.82`) specifically for a single **AMD Radeon RX 7900 XTX** (`gfx1100`, 24 GB) on Linux + ROCm — adding fused `IQ2/IQ3/IQ4_XS` WMMA prefill (`STRATA_NH_IQD`), smart Wave32 DPP `Q6_K` output-head dispatch (`STRATA_Q6_RDNA_WIDE`), Wave32 `IQ2/IQ3` DPP + non-temporal MoE decode (`STRATA_HIP_WAVE32_KERNELS` + `STRATA_IQ_NT`), **DFlash2** speculative decoding, **stackable PEFT & GGUF LoRA adapters** (including 3D routed-expert `down_proj`), **opt-in Loop Transformer** (`T=2`), and **EXL3 2.68 bpw** expert packs.
 
 ---
 
@@ -135,7 +135,35 @@ All core `gfx1100` kernel flags are **on by default**. Point `"exe"` in your `st
 </details>
 
 <details>
-<summary><b>Optional add-ons: Loop Transformer (T=2) &amp; EXL3 2.68 bpw experts</b></summary>
+<summary><b>Optional add-ons: Stackable LoRA Adapters (PEFT &amp; GGUF), Loop Transformer (T=2) &amp; EXL3 2.68 bpw experts</b></summary>
+
+#### Stackable LoRA Adapters (`--lora`, zero overhead when unloaded)
+Carnelian supports single-pass (`T=1`) LoRA adapters in both **Hugging Face PEFT** (directory or `.safetensors` + `adapter_config.json`) and **llama.cpp `.gguf`** formats — covering all 13 dense per-layer projections (GDN `qkv/z/a/b/out`, QSA `q/k/v/o`, MoE router `gate`, shared expert `gate/up/down`), **3D routed-expert `down_proj`** (`mlp.experts` / `ffn_down_exps`), and `lm_head`. Multiple adapters can be **stacked along the rank axis** (e.g. Pi-Agent + Uncensored/Heretic) in one fused kernel pass, with automatic fused GDN splitting, GDN V-head permutation, exact-zero pruning, HIP-graph-safe decode kernels, DFlash2/MTP compatibility, and session cache fingerprinting:
+
+```bash
+# CLI (repeatable --lora PATH[:SCALE] + optional global --lora-scale)
+strata ... --lora /path/to/Qwen4-35B-A3B-Pi-Agent-LoRA --lora /path/to/Qwen4-35B-A3B-heretic-ara-lora:0.8
+
+# Or in strata-*.json (server config):
+"loras": [
+  "/path/to/Qwen4-35B-A3B-Pi-Agent-LoRA",
+  {"path": "/path/to/Qwen4-35B-A3B-heretic-ara-lora", "scale": 0.8}
+]
+```
+
+Measured on RX 7900 XTX (`Qwen4-35B-A3B GSQ-RCO IQ3_S`, DFlash2 Q8 `--spec 6`, 6-prompt 256-tok greedy panel, `--prompt-cache 0`):
+
+| Adapter(s) | Decode Med (Peak) | Verify / Window | Cold Prefill (4K / 16K) | Free VRAM |
+| --- | ---: | ---: | ---: | ---: |
+| **Baseline (no LoRA)** | **301.0 tok/s** *(350.5)* | `7.87 / 8.99 ms` | **4,942 / 6,235 tok/s** | 5,358 MiB |
+| **rockerBOO Heretic v2-t38** *(r=50, dense, 69 zero-pruned)* | **278.0 tok/s** *(**376.0**)* | **`7.79 / 8.93 ms`** | **4,877 / 6,154 tok/s** | 5,314 MiB |
+| **nchapman Heretic** *(r=2, dense + 31 3D MoE layers)* | **271.3 tok/s** *(314.3)* | `8.62 / 9.75 ms` | 4,488 / 5,483 tok/s | 5,264 MiB |
+| **OpenUncensored** *(r=2, dense + 26 3D MoE layers)* | **241.7 tok/s** *(332.9)* | `8.36 / 9.48 ms` | 4,545 / 5,603 tok/s | 5,256 MiB |
+| **Pi-Agent v5** *(r=8, 310 dense hooks)* | **226.0 tok/s** *(292.7)* | `10.21 / 11.34 ms` | 3,821 / 4,550 tok/s | 5,282 MiB |
+| **Stacked: Pi-Agent v5 + rockerBOO Heretic** | **230.5 tok/s** *(294.1)* | `10.17 / 11.30 ms` | 3,817 / 4,548 tok/s | 5,296 MiB |
+| **Stacked: Pi-Agent v5 + nchapman Heretic** *(dense + 3D MoE)* | **225.9 tok/s** *(302.1)* | `10.54 / 11.68 ms` | 3,695 / 4,375 tok/s | 5,202 MiB |
+
+Details & parity checks: [docs/RX7900XTX.md](docs/RX7900XTX.md#stackable-peft--gguf-lora-adapters-16-december-2026).
 
 #### Loop Transformer (`Qwen4-35B-A3B`, off by default)
 Carnelian enables Loop on AMD HIP GGUF (`("gguf", "hip"): True`), retains `STRATA_SIDE_MIXER=2` (`+6.9%` bit-exact), and pairs `T=2` (56 effective layers) with MTP (**156.3 tok/s**) or DFlash2 (**163.8** direct / **214.4** `<think>` / **267.5** peak tok/s on `UD-IQ4_XS`). Add `--loop on` or:

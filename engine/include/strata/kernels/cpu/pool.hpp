@@ -76,7 +76,14 @@ struct ExpertJobMulti {
     /// (zero-copy mmap); when null on a kNativeTypeQ4s layer, `blob` starts with Q4sBlobHeader followed by body at +256.
     const strata::core::Q4sBlobHeader* q4s = nullptr;
 #endif
+    int32_t lora_layer = -1;
+    int32_t lora_expert = -1;
 };
+
+/// Optional host callback invoked after CPU routed-expert `down_proj` when 3D routed-expert LoRA is loaded.
+using MoeDownLoraHook = void (*)(int64_t layer, int32_t expert_id, const float* h, float* out);
+void set_moe_down_lora_hook(MoeDownLoraHook fn);
+MoeDownLoraHook moe_down_lora_hook();
 
 /// How worker threads are allocated across physical/logical CPU cores (#272).  `All` is the layout the pool has
 /// always used and the default; the hybrid-aware ones are opt-in (--pool-affinity auto|p-cores).

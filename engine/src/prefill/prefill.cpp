@@ -80,6 +80,7 @@
 #include "strata/kernels/qsa.hpp"
 #include "strata/kernels/kv_stream.hpp"
 #include "strata/kernels/cvec.hpp"
+#include "strata/kernels/lora_adapter.hpp"
 #ifdef STRATA_WITH_LOOP
 #include "strata/kernels/loop_adapter.hpp"
 #endif
@@ -224,6 +225,7 @@ bool native_wide() { return false; }
 void want_dm_f16(bool) {}   // STRATA_PF_DM16: prefill.cpp calls these; moe_fused_iq.cu is not built here
 #endif
 bool dm_f16_used() { return false; }
+bool ha_is_f16_used() { return false; }
 void experts_native(const WideBatch&, const NativeGeom&, int, int64_t, const void*, const void*, const int32_t*, void*,
                     float*, void*) {}
 void set_down_rotation(bool, const float*) {}
@@ -5062,6 +5064,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         for (size_t i = 0; i < tap_local_.size(); ++i) tap_slot[(size_t) tap_local_[i]] = (int) i;
     }
 #endif
+    const auto& lora_pf = strata::kernels::lora_adapter();
+    const bool lora_on = lora_pf.loaded();
 #ifdef STRATA_WITH_LOOP
     const auto& la_pf = strata::kernels::loop_adapter();
     const bool loop_on = la_pf.loaded() && !loop_bypass_;
@@ -5548,9 +5552,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             // skipped too").  `kva_skips_layer` is the one place the two conditions meet.
             auto kva_skips_layer = [&](int64_t l) {
 #ifdef STRATA_WITH_LOOP
-                return kva_approx && !loop_on && l >= kva_split &&
+                return kva_approx && !loop_on && !lora_on && l >= kva_split &&
 #else
-                return kva_approx && l >= kva_split &&
+                return kva_approx && !lora_on && l >= kva_split &&
 #endif
                        (kva.only == KvaConfig::Only::All ||
                         (kva.only == KvaConfig::Only::Gdn) == !core::is_qsa_layer(g, l));
@@ -5700,7 +5704,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const int gt = layp.native ? layp.fmt[(size_t) l].gu_type : 42;
                 const int dt = layp.native ? layp.fmt[(size_t) l].d_type : 42;
                 const bool nat_p = (use_mmq_p || fused_only_p) && no_peer_p && layp.native && fused::native_supported(gt, dt);
-                if (!((use_mmq_p && no_peer_p && !layp.native && fused::enabled()) || nat_p)) continue;
+                const bool has_md_p = lora_on && strata::kernels::lora_adapter().has_moe_down(l);
+                if (!((use_mmq_p && no_peer_p && !layp.native && !has_md_p && fused::enabled()) || nat_p)) continue;
                 lean_fused[(size_t) l] = 1;
                 const size_t kbeg = seq_start[(size_t) l], kend = seq_start[(size_t) l + 1];
                 for (size_t i = kbeg; i < kend; ++i) rec_copied[i] = 0;
@@ -5909,7 +5914,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         static const int hc_upmix_check_env = [] { const char* e = std::getenv("STRATA_HC_UPMIX_CHECK"); return e ? std::atoi(e) : 0; }();
         const bool r16_ok = pf_r16() && m.R16 != nullptr && !gr_unfused() && !m.xn16_lo && !m.lo16_lo &&
                             !m.mixed_bf_lo && !m.xn_f16 && !kva_approx && !kva.capture &&
-                            hc_upmix_check_env <= 0 &&
+                            hc_upmix_check_env <= 0 && !lora_on &&
                             strata::kernels::cvec().n_embd == 0
 #ifdef STRATA_WITH_LOOP
                             && !loop_on
@@ -5993,9 +5998,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             // STRATA_KVA: `kva_layer` means this layer's output has no consumer left for this chunk, so only its
             // state advances; `kva_subst` means the block input itself is replayed from a capture (oracle mode).
 #ifdef STRATA_WITH_LOOP
-            const bool kva_layer = kva_approx && !loop_on && l >= kva_split &&
+            const bool kva_layer = kva_approx && !loop_on && !lora_on && l >= kva_split &&
 #else
-            const bool kva_layer = kva_approx && l >= kva_split &&
+            const bool kva_layer = kva_approx && !lora_on && l >= kva_split &&
 #endif
                                    (kva.only == KvaConfig::Only::All ||
                                     (kva.only == KvaConfig::Only::Gdn) == !core::is_qsa_layer(g, l));
@@ -6005,10 +6010,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             const bool kva_state_only = kva_layer && !kva_moe_only;
             const bool kva_subst = kva_layer && kva.mode == KvaConfig::Mode::Oracle;
 #ifdef STRATA_WITH_LOOP
-            const bool kva_cap_layer = !loop_on && kva.capture && LB == 0 && (LE < 0 || LE == g.n_layers) && l >= kva_split;
+            const bool kva_cap_layer = !loop_on && !lora_on && kva.capture && LB == 0 && (LE < 0 || LE == g.n_layers) && l >= kva_split;
             if (pass == 0 && l == std::max<int64_t>(LB, 1)) {   // the PLE rows, read from layer 1 on (a wait for the SSD read of the first chunk lands on "ple")
 #else
-            const bool kva_cap_layer = kva.capture && LB == 0 && (LE < 0 || LE == g.n_layers) && l >= kva_split;
+            const bool kva_cap_layer = !lora_on && kva.capture && LB == 0 && (LE < 0 || LE == g.n_layers) && l >= kva_split;
             if (l == std::max<int64_t>(LB, 1)) {   // the PLE rows, read from layer 1 on (a wait for the SSD read of the first chunk lands on "ple")
 #endif
                 pt.mark(kPfPle, cs);
@@ -6269,6 +6274,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     tap_bf16 = true;
                 }
                 if (half == 1 && strata::core::r9700_pf_fast() && r97_skip_dead_mix && !m.f16_io &&
+                    !(lora_on && (lora_pf.has_target(l, strata::kernels::LoraTarget::kMoeGate) ||
+                                  lora_pf.has_target(l, strata::kernels::LoraTarget::kShGate) ||
+                                  lora_pf.has_target(l, strata::kernels::LoraTarget::kShUp))) &&
 #ifdef STRATA_WITH_LOOP
                     !loop_on &&
 #endif
@@ -6298,6 +6306,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                 if (loop_on) need_mixed_f32 = true;
 #endif
+                if (lora_on) {
+                    if (half == 0) {
+                        if (core::is_qsa_layer(g, l) ? lora_pf.has_qsa_in(l) : lora_pf.has_gdn_in(l))
+                            need_mixed_f32 = true;
+                    } else if (lora_pf.has_target(l, strata::kernels::LoraTarget::kMoeGate) ||
+                               lora_pf.has_target(l, strata::kernels::LoraTarget::kShGate) ||
+                               lora_pf.has_target(l, strata::kernels::LoraTarget::kShUp)) {
+                        need_mixed_f32 = true;
+                    }
+                }
 #if defined(STRATA_HAVE_DFLASH2)
 #ifdef STRATA_WITH_LOOP
                 if (!tap_bf16 && half == 0 && tap_block_ && (tap_rows > 0 || (land_rows > 0 && tap_land_dev_ != nullptr)) && tap_slot[(size_t) l] >= 0 &&
@@ -6439,12 +6457,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     }();
                     bool qkvz_cat_done = false;
                     bool qkv_is_bf16 = false, z_is_bf16 = false;
+                    const bool has_gdn_lora_in = lora_on && lora_pf.has_gdn_in(l);
+                    const bool has_gdn_lora_ab = lora_on && lora_pf.has_gdn_ab(l);
+                    const bool has_gdn_lora_out = lora_on && lora_pf.has_target(l, strata::kernels::LoraTarget::kGdnOut);
 #if defined(STRATA_USE_HIP)
                     static const bool r97_gdn_bf16out = strata::core::r9700_pf_sub("STRATA_R9700_Q4_PF_GDN_BF16OUT", false) &&
                         strata::core::r9700_pf_sub("STRATA_R9700_Q4_PF_GDN", true) &&
                         std::getenv("STRATA_GDN_CHUNKED") == nullptr && std::getenv("STRATA_GDN_FUSE") == nullptr;
                     if (r97_gdn_bf16out && strata::core::r9700_pf_fast() && !m.f16_io && m.mixed_bf && !kva_state_only &&
-                        T >= 256 && (C % 512) == 0 &&
+                        T >= 256 && (C % 512) == 0 && !has_gdn_lora_in &&
 #ifdef STRATA_WITH_LOOP
                         !loop_on &&
 #endif
@@ -6459,7 +6480,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     static const bool r97_fuse_qkvz = strata::core::r9700_pf_sub("STRATA_R9700_Q4_PF_FUSE_QKVZ", false) &&
                         strata::core::r9700_pf_sub("STRATA_R9700_Q4_PF_GDN", true) &&
                         std::getenv("STRATA_GDN_CHUNKED") == nullptr && std::getenv("STRATA_GDN_FUSE") == nullptr;
-                    if (!qkv_is_bf16 && r97_fuse_qkvz && strata::core::r9700_pf_fast() && !m.f16_io && m.mixed_bf && !kva_state_only && T >= 64 &&
+                    if (!qkv_is_bf16 && r97_fuse_qkvz && strata::core::r9700_pf_fast() && !m.f16_io && m.mixed_bf && !kva_state_only && T >= 64 && !has_gdn_lora_in &&
 #ifdef STRATA_WITH_LOOP
                         !loop_on &&
 #endif
@@ -6474,6 +6495,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.qkv, (int) C, pass, l, strata::kernels::LoopTarget::kGdnQkv, (int) T, m.cs);
 #endif
+                        if (has_gdn_lora_in) strata::kernels::lora_add(m.mixed, (int) N, m.qkv, (int) C, l, strata::kernels::LoraTarget::kGdnQkv, (int) T, m.cs);
                         if (!z_is_bf16 && (!kva_state_only || kva_gdn_norm) &&
                             !native_proj(m.gemm, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err, 0, 0, m.mixed_bf)) return false;
                     }
@@ -6481,9 +6503,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     if (loop_on && (!kva_state_only || kva_gdn_norm))
                         strata::kernels::loop_lora_add(m.mixed, (int) N, m.z, (int) ZV, pass, l, strata::kernels::LoopTarget::kGdnZ, (int) T, m.cs);
 #endif
+                    if (has_gdn_lora_in && (!kva_state_only || kva_gdn_norm))
+                        strata::kernels::lora_add(m.mixed, (int) N, m.z, (int) ZV, l, strata::kernels::LoraTarget::kGdnZ, (int) T, m.cs);
                     bool ab_cat_done = false;
 #if defined(STRATA_USE_HIP)
-                    if (!m.mixed_bf_lo && !m.f16_io &&
+                    if (!m.mixed_bf_lo && !m.f16_io && !has_gdn_lora_ab &&
 #ifdef STRATA_WITH_LOOP
                         !loop_on &&
 #endif
@@ -6499,11 +6523,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.ab, (int) (2 * HV), pass, l, strata::kernels::LoopTarget::kGdnA, (int) T, m.cs);
 #endif
+                        if (has_gdn_lora_ab) strata::kernels::lora_add(m.mixed, (int) N, m.ab, (int) (2 * HV), l, strata::kernels::LoraTarget::kGdnA, (int) T, m.cs);
                         if (!bf16_proj(m.gemm, wb, m.mixed_bf, m.ab + HV, T, v.name("ssm_beta.weight"), err, 2 * HV, m.mixed_bf_lo)) return false;
                     }
 #ifdef STRATA_WITH_LOOP
                     if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.ab + HV, (int) (2 * HV), pass, l, strata::kernels::LoopTarget::kGdnB, (int) T, m.cs);
 #endif
+                    if (has_gdn_lora_ab) strata::kernels::lora_add(m.mixed, (int) N, m.ab + HV, (int) (2 * HV), l, strata::kernels::LoraTarget::kGdnB, (int) T, m.cs);
                     pt.mark(kPfGdnConv, cs);   // "gdn" is the projections in; the rest on their own lines
                     gdn_gates(m.ab, (const float*) wdt->data, (const float*) wsa->data, m.gate, m.beta, T, m.cs);
                     const int64_t ld_y = pf_pad() && T >= std::max<int64_t>(pf_switch_min_t(), 64) ? ZV + ZV_PAD : 0;
@@ -6534,9 +6560,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #if defined(STRATA_USE_HIP)
                         // gfx12, STRATA_GDN_CHUNKED=1: conv and recurrence together, the conv output as FP16 (their time then shows in "gdn conv+gates")
 #ifdef STRATA_WITH_LOOP
-                        bool* const gdn_y_bf16_ptr = (!loop_on && ld_y == 0) ? &gdn_y_bf16 : nullptr;
+                        bool* const gdn_y_bf16_ptr = (!loop_on && !has_gdn_lora_out && ld_y == 0) ? &gdn_y_bf16 : nullptr;
 #else
-                        bool* const gdn_y_bf16_ptr = (ld_y == 0) ? &gdn_y_bf16 : nullptr;
+                        bool* const gdn_y_bf16_ptr = (!has_gdn_lora_out && ld_y == 0) ? &gdn_y_bf16 : nullptr;
 #endif
                         if (!kva_state_only)
                             fused_gdn = gdn_conv_recurrence_fused(conv, m.qkv, (const float*) wc->data, m.hbuf, state, m.gate, m.beta,
@@ -6554,16 +6580,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                            ld_y);
                     }
                     pt.mark(kPfGdnOut, cs);
-#ifdef STRATA_WITH_LOOP
                     if (!kva_state_only) {   // KVA: the out projection feeds only the residual write and the MoE half
-#else
-                    if (!kva_state_only)   // KVA: the out projection feeds only the residual write and the MoE half
-#endif
                         if (!native_proj(m.gemm, wo, m.y_h, m.bo, T, v.name("ssm_out.weight"), err, 0, ld_y, gdn_y_bf16 ? m.y_h : nullptr)) return false;
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add_f16(m.y_h, (int) (ld_y ? ld_y : ZV), m.bo, (int) N, pass, l, strata::kernels::LoopTarget::kGdnOut, (int) T, m.cs);
-                    }
 #endif
+                        if (has_gdn_lora_out) strata::kernels::lora_add_f16(m.y_h, (int) (ld_y ? ld_y : ZV), m.bo, (int) N, l, strata::kernels::LoraTarget::kGdnOut, (int) T, m.cs);
+                    }
                     ++gdn_index;
                     if (kva_state_only) {
                         // the layer consumed no expert: its stream entries must still be released, or the issuer
@@ -6593,10 +6616,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                           *wikn = need(v, "indexer.k_norm.weight", err);
                     if (!wq || !wk || !wv || !wo || !wik || !wiq || !wqn || !wkn || !wiqn || !wikn) return false;
                     pt.mark(kPfQsa, cs);
+                    const bool has_qsa_lora_kv = lora_on && (lora_pf.has_target(l, strata::kernels::LoraTarget::kQsaK) ||
+                                                             lora_pf.has_target(l, strata::kernels::LoraTarget::kQsaV));
+                    const bool has_qsa_lora_q = lora_on && lora_pf.has_target(l, strata::kernels::LoraTarget::kQsaQ);
+                    const bool has_qsa_lora_o = lora_on && lora_pf.has_target(l, strata::kernels::LoraTarget::kQsaO);
                     bool kv_cat_done = false;
 #if defined(STRATA_USE_HIP)
                     if (!m.f16_io && m.mixed_bf && qsa_fuse_nr() && !st.kv_rot && !st.kv_hybrid && !st.kv_q4 &&
-                        m.Vc == m.Kc + (size_t) m.T * kKvW &&
+                        m.Vc == m.Kc + (size_t) m.T * kKvW && !has_qsa_lora_kv &&
 #ifdef STRATA_WITH_LOOP
                         !loop_on &&
 #endif
@@ -6610,16 +6637,19 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.Kc, kKvW, pass, l, strata::kernels::LoopTarget::kQsaK, (int) T, m.cs);
 #endif
+                        if (has_qsa_lora_kv) strata::kernels::lora_add(m.mixed, (int) N, m.Kc, kKvW, l, strata::kernels::LoraTarget::kQsaK, (int) T, m.cs);
                         if (!native_proj(m.gemm, wv, m.mixed_h, m.Vc, T, v.name("attn_v.weight"), err, 0, 0, m.mixed_bf)) return false;
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.Vc, kKvW, pass, l, strata::kernels::LoopTarget::kQsaV, (int) T, m.cs);
 #endif
+                        if (has_qsa_lora_kv) strata::kernels::lora_add(m.mixed, (int) N, m.Vc, kKvW, l, strata::kernels::LoraTarget::kQsaV, (int) T, m.cs);
                     }
                     // KVA: the query projections have no consumer when only the KV/indexer state advances
                     if (!kva_state_only && !native_proj(m.gemm, wq, m.mixed_h, m.Qf, T, v.name("attn_q.weight"), err, 0, 0, m.mixed_bf)) return false;
 #ifdef STRATA_WITH_LOOP
                     if (loop_on && !kva_state_only) strata::kernels::loop_lora_add(m.mixed, (int) N, m.Qf, kQFull, pass, l, strata::kernels::LoopTarget::kQsaQ, (int) T, m.cs);
 #endif
+                    if (has_qsa_lora_q && !kva_state_only) strata::kernels::lora_add(m.mixed, (int) N, m.Qf, kQFull, l, strata::kernels::LoraTarget::kQsaQ, (int) T, m.cs);
                     pt.mark(kPfQsaIdxG, cs);   // STRATA_PREFILL_TIMING: "qsa proj" is the k, v and q projections
                     if (!bf16_proj(m.gemm, wik, m.mixed_bf, m.idx_raw, T, v.name("indexer.k_proj.weight"), err, 0, m.mixed_bf_lo)) return false;
                     if (!kva_state_only && !bf16_proj(m.gemm, wiq, m.mixed_bf, m.q_idx, T, v.name("indexer.q_proj.weight"), err, 0, m.mixed_bf_lo)) return false;
@@ -6961,9 +6991,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     const int64_t ld_a = pf_pad() && T >= std::max<int64_t>(pf_switch_min_t(), 64) ? ZV + ZV_PAD : 0;
                     bool qsa_o_bf16 = false;
 #ifdef STRATA_WITH_LOOP
-                    bool* const qsa_o_bf16_ptr = (!loop_on && ld_a == 0) ? &qsa_o_bf16 : nullptr;
+                    bool* const qsa_o_bf16_ptr = (!loop_on && !has_qsa_lora_o && ld_a == 0) ? &qsa_o_bf16 : nullptr;
 #else
-                    bool* const qsa_o_bf16_ptr = (ld_a == 0) ? &qsa_o_bf16 : nullptr;
+                    bool* const qsa_o_bf16_ptr = (!has_qsa_lora_o && ld_a == 0) ? &qsa_o_bf16 : nullptr;
 #endif
                     bool gated = false;
 #if defined(STRATA_USE_HIP)
@@ -7016,6 +7046,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                     if (loop_on) strata::kernels::loop_lora_add_f16(m.attn_h, (int) (ld_a ? ld_a : kQW), m.bo, (int) N, pass, l, strata::kernels::LoopTarget::kQsaO, (int) T, m.cs);
 #endif
+                    if (has_qsa_lora_o) strata::kernels::lora_add_f16(m.attn_h, (int) (ld_a ? ld_a : kQW), m.bo, (int) N, l, strata::kernels::LoraTarget::kQsaO, (int) T, m.cs);
                     ++qsa_index;
                     if (!kv_prefetch_after(l + 1, qsa_index)) return false;
                 } else {
@@ -7027,11 +7058,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                           *wsd = need(v, "ffn_down_shexp.weight", err);
                     if (!wr || !wgi || !wsg || !wsu || !wsd) return false;
                     pt.mark(kPfRouter, cs);
+                    const bool has_gate_lora = lora_on && lora_pf.has_target(l, strata::kernels::LoraTarget::kMoeGate);
+                    const bool has_sh_lora = lora_on && lora_pf.has_sh_any(l);
+                    const bool has_sh_down_lora = lora_on && lora_pf.has_target(l, strata::kernels::LoraTarget::kShDown);
+                    const bool has_moe_down_lora = lora_on && lora_pf.has_moe_down(l);
                     const bool defer_shared_early = !stream_all && stream_ahead_enabled();
                     bool rsh_cat_done = false;
                     int64_t rsh_sg_pad = 0, rsh_ld = 0;
 #if defined(STRATA_USE_HIP)
-                    if (!defer_shared_early && !m.f16_io && !m.mixed_bf_lo && m.mixed_bf && m.Dm &&
+                    if (!defer_shared_early && !m.f16_io && !m.mixed_bf_lo && m.mixed_bf && m.Dm && !has_gate_lora && !has_sh_lora &&
 #ifdef STRATA_WITH_LOOP
                         !loop_on &&
 #endif
@@ -7062,6 +7097,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.logits, (int) m.g->n_expert, pass, l, strata::kernels::LoopTarget::kMoeGate, (int) T, m.cs);
 #endif
+                        if (has_gate_lora) strata::kernels::lora_add(m.mixed, (int) N, m.logits, (int) m.g->n_expert, l, strata::kernels::LoraTarget::kMoeGate, (int) T, m.cs);
                         route(m.logits, m.ids, m.w, T, m.g->n_expert, m.cs);
                     }
                     // RESEARCH HOOK (141-research, opt-in, never on by default): STRATA_DBG_FEAT=<file> dumps, per MoE layer and chunk,
@@ -7147,7 +7183,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             sh_cat_done = true;
                         }
 #if defined(STRATA_USE_HIP)
-                        if (!sh_cat_done && !m.f16_io && m.mixed_bf && m.sup == m.sgate + (size_t) m.T * kFF &&
+                        if (!sh_cat_done && !m.f16_io && m.mixed_bf && m.sup == m.sgate + (size_t) m.T * kFF && !has_sh_lora &&
 #ifdef STRATA_WITH_LOOP
                             !loop_on &&
 #endif
@@ -7163,20 +7199,23 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                             if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.sgate, kFF, pass, l, strata::kernels::LoopTarget::kShGate, (int) T, m.cs);
 #endif
+                            if (has_sh_lora) strata::kernels::lora_add(m.mixed, (int) N, m.sgate, kFF, l, strata::kernels::LoraTarget::kShGate, (int) T, m.cs);
                             if (!native_proj(m.gemm, wsu, m.mixed_h, m.sup, T, v.name("ffn_up_shexp.weight"), err, 0, 0, m.mixed_bf)) return false;
 #ifdef STRATA_WITH_LOOP
                             if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.sup, kFF, pass, l, strata::kernels::LoopTarget::kShUp, (int) T, m.cs);
 #endif
+                            if (has_sh_lora) strata::kernels::lora_add(m.mixed, (int) N, m.sup, kFF, l, strata::kernels::LoraTarget::kShUp, (int) T, m.cs);
 #ifdef STRATA_WITH_LOOP
-                            swiglu_pair(m.sgate, m.sup, m.sh_h, T, m.cs, loop_on ? nullptr : &sh_bf16);
+                            swiglu_pair(m.sgate, m.sup, m.sh_h, T, m.cs, (loop_on || has_sh_down_lora) ? nullptr : &sh_bf16);
 #else
-                            swiglu_pair(m.sgate, m.sup, m.sh_h, T, m.cs, &sh_bf16);
+                            swiglu_pair(m.sgate, m.sup, m.sh_h, T, m.cs, has_sh_down_lora ? nullptr : &sh_bf16);
 #endif
                         }
                         if (!native_proj(m.gemm, wsd, m.sh_h, m.shared, T, v.name("ffn_down_shexp.weight"), err, 0, 0, sh_bf16 ? m.sh_h : nullptr)) return false;
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add_f16(m.sh_h, kFF, m.shared, (int) N, pass, l, strata::kernels::LoopTarget::kShDown, (int) T, m.cs);
 #endif
+                        if (has_sh_down_lora) strata::kernels::lora_add_f16(m.sh_h, kFF, m.shared, (int) N, l, strata::kernels::LoraTarget::kShDown, (int) T, m.cs);
                         return true;
                     };
                     // Only the router needs to finish before readback. Queue the shared expert afterwards
@@ -7225,13 +7264,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // rotated inside experts_native (fused::set_down_rotation); every other folded layer keeps MMQ
                     const bool fold_ok = had_block == 128 && ((mmq_gt == 145 && mmq_dt == 146) || (mmq_gt == 144 && mmq_dt == 144)) &&
                                          (!had_gu || m.Xr != nullptr);
-                    const bool fp8_supported = lay.native && !had_gu && !had_d && !lay.fmt[(size_t) l].tail_off && fp8_mxf_prefill_wanted(mmq_gt, mmq_dt);
+                    const bool fp8_supported = !has_moe_down_lora && lay.native && !had_gu && !had_d && !lay.fmt[(size_t) l].tail_off && fp8_mxf_prefill_wanted(mmq_gt, mmq_dt);
                     const bool fused_nat = (use_mmq || fused_only) && stream_all && no_peer && lay.native &&
                                            ((((!had_gu && !had_d) || fold_ok) && fused::native_supported(mmq_gt, mmq_dt)) || fp8_supported);
 #if defined(STRATA_PF_OWN_ONLY)
-                    const bool fused_l = ((use_mmq || fused_only) && stream_all && no_peer && !lay.native && fused::enabled()) || fused_nat;
+                    const bool fused_l = ((use_mmq || fused_only) && stream_all && no_peer && !lay.native && !has_moe_down_lora && fused::enabled()) || fused_nat;
 #else
-                    const bool fused_l = (use_mmq && stream_all && no_peer && !lay.native && fused::enabled()) || fused_nat;
+                    const bool fused_l = (use_mmq && stream_all && no_peer && !lay.native && !has_moe_down_lora && fused::enabled()) || fused_nat;
 #endif
                     bool dm16_used = false;   // STRATA_PF_DM16: this layer's down rows are FP16 (fused::dm_f16_used() after the experts)
                     bool fz_staged_l = false;   // P4-SMALL: this staged chunk's groups ran on the fused kernels (GU / H hold their tables and int8 rows)
@@ -7277,9 +7316,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #endif
                     if (fused_l) {
                         constexpr int kTypeNvfp4 = (int) strata::quant::Type::NVFP4;
-                        const bool fp4_nat = fused_nat && !had_gu && !had_d && mmq_gt == kTypeNvfp4 &&
+                        const bool fp4_nat = !has_moe_down_lora && fused_nat && !had_gu && !had_d && mmq_gt == kTypeNvfp4 &&
                                              mmq_dt == kTypeNvfp4 && fp4_tc::wanted();
-                        const bool fp8_nat = !fp4_nat && fused_nat && fp8_supported;
+                        const bool fp8_nat = !has_moe_down_lora && !fp4_nat && fused_nat && fp8_supported;
                         if (fp4_nat) {
                             if (static bool said_fp4 = false; !said_fp4) {
                                 said_fp4 = true;
@@ -7380,7 +7419,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 fp8_mxf_tc::experts(b, ng, (int) m.g->n_expert, T * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, m.cs);
                                 dm16_used = fp8_mxf_tc::dm_f16_used();
                             } else if (fused_nat) {
-                                fused::want_dm_f16(pf_dm16() && rows_cpu == 0 && !peer_now && ((reinterpret_cast<uintptr_t>(m.shared) | reinterpret_cast<uintptr_t>(m.bo)) & 15) == 0);
+                                fused::want_dm_f16(!has_moe_down_lora && pf_dm16() && rows_cpu == 0 && !peer_now && ((reinterpret_cast<uintptr_t>(m.shared) | reinterpret_cast<uintptr_t>(m.bo)) & 15) == 0);
                                 const auto& f = lay.fmt[(size_t) l];
                                 const fused::NativeGeom ng{f.gu_type, f.d_type, f.gu_row, f.d_row, f.up_off, f.down_off};
                                 if (wb) {
@@ -7394,6 +7433,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 }
                                 dm16_used = fused::dm_f16_used();
                                 p1a_layer = p1a_layer || fused::p1a_used();
+                                if (has_moe_down_lora) {
+                                    const auto h_fmt = fused::ha_is_f16_used() ? strata::kernels::LoraMoeHFmt::kF16
+                                                                               : strata::kernels::LoraMoeHFmt::kActI8;
+                                    const int n_grp = b.e1 - b.e0;
+                                    const int grid_rows = (int) std::min<int64_t>(
+                                        T * K, std::max<int64_t>(256, (T * K * (int64_t) n_grp * 2) / std::max<int64_t>(1, m.g->n_expert)));
+                                    strata::kernels::LoraExpIdBatch empty_ids{};
+                                    strata::kernels::lora_moe_down_add_grouped(
+                                        l, m.H, h_fmt, reinterpret_cast<const int32_t*>(m.GU) + m.g->n_expert + b.e0,
+                                        n_grp, grid_rows, b.e0, empty_ids, m.Dm, m.cs);
+                                }
                             } else {
                                 fused::experts(b, (int) m.g->n_expert, T * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, m.cs);
                             }
@@ -7435,7 +7485,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             err = "prefill: the routed ids' download failed";   // #1996
                             return false;
                         }
-                        bool cpu_maybe = pool_hold.held && !stream_all && m.src != nullptr && !m.cpu_dead &&
+                        bool cpu_maybe = !has_moe_down_lora && pool_hold.held && !stream_all && m.src != nullptr && !m.cpu_dead &&
                                          lay.native && (!m.pp || pf_peer_cpu()) && !lay.fmt.empty();
                         if (strata::core::rdna23_exact() && strata::core::rdna23_cpu_active()) {   // (EXACT alone, a refused card or a CUDA build: the default share)
                             bool exact_i8_pair = false;
@@ -8076,9 +8126,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                     ? (!m.pp || (m.pp->compact && m.pp->fr_xq != nullptr && m.pp->i8_rec != nullptr))
                                                     : (m.pp && m.pp->compact && m.pp->fr_xq != nullptr && m.pp->i8_rec != nullptr);
 #if defined(STRATA_HAVE_Q4S)
-                        if (lay.native && !q4s_l && strata::kernels::i8_order_allows(fused_l, fz_staged) && !wmma_l && !had_gu && !had_d && share_keeps_own_kernels(rows_cpu) && i8_peer_ok &&
+                        if (!has_moe_down_lora && lay.native && !q4s_l && strata::kernels::i8_order_allows(fused_l, fz_staged) && !wmma_l && !had_gu && !had_d && share_keeps_own_kernels(rows_cpu) && i8_peer_ok &&
 #else
-                        if (lay.native && strata::kernels::i8_order_allows(fused_l, fz_staged) && !wmma_l && !had_gu && !had_d && share_keeps_own_kernels(rows_cpu) && i8_peer_ok &&
+                        if (!has_moe_down_lora && lay.native && strata::kernels::i8_order_allows(fused_l, fz_staged) && !wmma_l && !had_gu && !had_d && share_keeps_own_kernels(rows_cpu) && i8_peer_ok &&
 #endif
                             m.group_cap == 0 && (!m.fused_bufs || !stream_all) && !lay.fmt[(size_t) l].tail_off && ws::mode() == 0 &&
                             !(m.cache && mmq_plan().direct[(size_t) l]) && i8_group_env && (!order.empty() || !order_peer.empty()) &&
@@ -8136,8 +8186,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // split's helper also take (one rotation for both cards; `mixed` itself feeds the shared expert)
                         const float* xsrc = m.mixed;
                         constexpr int kTypeNvfp4Staged = (int) strata::quant::Type::NVFP4;
-                        const bool fz_fp4 = fz_staged && mmq_gt == kTypeNvfp4Staged && mmq_dt == kTypeNvfp4Staged && fp4_tc::wanted();
-                        const bool fz_fp8 = !fz_fp4 && fz_staged && fp8_supported;
+                        const bool fz_fp4 = !has_moe_down_lora && fz_staged && mmq_gt == kTypeNvfp4Staged && mmq_dt == kTypeNvfp4Staged && fp4_tc::wanted();
+                        const bool fz_fp8 = !has_moe_down_lora && !fz_fp4 && fz_staged && fp8_supported;
                         if (fz_staged) {
                             fz_staged_l = true;
                             if (!use_mmq) {   // a fused-only layer (the class default, or STRATA_PF_STAGED_FO=1): said once
@@ -8260,7 +8310,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             // fused layout (its Hq holds stream_all_min() - 1 tokens' rows).
                             static const bool ws_dbg = std::getenv("STRATA_DBG_NAN") != nullptr;
                             const double ws_u = n > 0 ? (double) rows_local / (double) n : 0.0;
-                            if (ws::mode() != 0 && m.xoff_dev != nullptr && m.ws_chunks != nullptr && n > 0 && !ws_dbg &&
+                            if (!has_moe_down_lora && ws::mode() != 0 && m.xoff_dev != nullptr && m.ws_chunks != nullptr && n > 0 && !ws_dbg &&
                                 lay.native && m.cache != nullptr && m.host_res != nullptr && !wmma_l &&
                                 !mmq_plan().direct[(size_t) l] && lay.fmt[(size_t) l].up_off == mmq_gub / 2 &&
                                 order_peer.empty() && rows_cpu == 0 && rows_local == T * K && !m.fused_bufs && m.group_cap == 0 &&
@@ -8591,6 +8641,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                             cudaSetDevice(prevd);
                                             return false;
                                         }
+                                        if (has_moe_down_lora) {
+                                            strata::kernels::LoraExpIdBatch b_ids{};
+                                            b_ids.count = ngx;
+                                            for (int bi = 0; bi < ngx; ++bi) b_ids.ids[bi] = order_peer[j0 + (size_t) bi];
+                                            strata::kernels::lora_moe_down_add_grouped(
+                                                l, P.H_g, strata::kernels::LoraMoeHFmt::kF16, rel, ngx, (int) nr, 0, b_ids,
+                                                P.Dm_b[b], ps);
+                                        }
                                     } else {
                                         mmq::quantize(P.mixed, P.src + r0, P.Xq_g, mmq_gt, N, N, nr, ps);
                                         mmq::Product gu;
@@ -8608,6 +8666,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                         dn.ids = P.ident; dn.total_rows = nr; dn.max_rows = maxr; dn.dst = P.Dm_b[b];
                                         dn.ld_dst = N;
                                         P.run_ctx->run(dn, ps);
+                                        if (has_moe_down_lora) {
+                                            strata::kernels::LoraExpIdBatch b_ids{};
+                                            b_ids.count = ngx;
+                                            for (int bi = 0; bi < ngx; ++bi) b_ids.ids[bi] = order_peer[j0 + (size_t) bi];
+                                            strata::kernels::lora_moe_down_add_grouped(
+                                                l, P.H_g, strata::kernels::LoraMoeHFmt::kF32, rel, ngx, (int) nr, 0, b_ids,
+                                                P.Dm_b[b], ps);
+                                        }
                                     }
                                     if (P.sums && P.gather) {   // into the per-token sums, one launch for the group
                                         const int32_t* a = P.adds + P.adds_at[g2];
@@ -9002,7 +9068,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // STRATA_PF_EXL3_FUSED: the open group (a streamed expert's blob copied into dq_gu[i], its slot
                         // given back at once; a resident one read in its cache slot)
                         strata::kernels::Exl3PfGroup px{};
-                        const bool px_on = pf_exl3_fused() && lay.native && !lay.fmt.empty() && lay.fmt[(size_t) l].exl3_gu &&
+                        const bool px_on = !has_moe_down_lora && pf_exl3_fused() && lay.native && !lay.fmt.empty() && lay.fmt[(size_t) l].exl3_gu &&
                                            strata::kernels::exl3_pf_supported(lay.fmt[(size_t) l].gu_type, lay.fmt[(size_t) l].d_type,
                                                                               lay.fmt[(size_t) l].n_embd, lay.fmt[(size_t) l].n_ff) &&
                                            m.pf_rs != nullptr && N == 2560;
@@ -9287,6 +9353,21 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 else if (fz_fp8) fp8_mxf_tc::experts(fz_b, fz_geom, (int) order.size(), T * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, m.cs);
                                 else fused::experts_native(fz_b, fz_geom, (int) order.size(), T * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, m.cs);
                                 fused::p1a_input(nullptr, 0);
+                                if (has_moe_down_lora) {
+                                    const auto h_fmt = fused::ha_is_f16_used() ? strata::kernels::LoraMoeHFmt::kF16
+                                                                               : strata::kernels::LoraMoeHFmt::kActI8;
+                                    for (int c0 = fz_b.e0; c0 < fz_b.e1; c0 += strata::kernels::LoraExpIdBatch::kMax) {
+                                        const int c1 = std::min(fz_b.e1, c0 + strata::kernels::LoraExpIdBatch::kMax);
+                                        const int n_grp = c1 - c0;
+                                        const int n_rows = (int) (m.bounds_host[(size_t) c1] - m.bounds_host[(size_t) c0]);
+                                        if (n_rows <= 0) continue;
+                                        strata::kernels::LoraExpIdBatch b_ids{};
+                                        b_ids.count = n_grp;
+                                        for (int bi = 0; bi < n_grp; ++bi) b_ids.ids[bi] = order[(size_t) (c0 + bi)];
+                                        strata::kernels::lora_moe_down_add_grouped(
+                                            l, m.H, h_fmt, m.bounds_dev + c0, n_grp, n_rows, 0, b_ids, m.Dm, m.cs);
+                                    }
+                                }
                                 if (gg_nslots > 0) {   // the batch's staged blobs are read: one event releases their slots
                                     const int rel = gg_slots[gg_nslots - 1];
                                     cudaEventRecord(m.used[rel], m.cs);
@@ -9419,6 +9500,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                         dn.ld_dst = N;
                                         dn.y_scale = mmq::fp4_activations(mmq_dt) ? m.Hscale : nullptr;
                                         m.mmq_ctx->run(dn, m.cs);
+                                        if (has_moe_down_lora) {
+                                            strata::kernels::LoraExpIdBatch b_ids{};
+                                            b_ids.count = nx;
+                                            for (int bi = 0; bi < nx; ++bi) b_ids.ids[bi] = order[(size_t) (rg.a + bi)];
+                                            strata::kernels::lora_moe_down_add_grouped(
+                                                l, m.H, strata::kernels::LoraMoeHFmt::kF32, dn.bounds, nx, (int) nra,
+                                                0, b_ids, m.Dm + ra * N, m.cs);
+                                        }
                                         if (lay.native && lay.fmt[(size_t) l].tail_off)
                                             mmq::down_row_scales(m.row_sd + ra, dn.bounds, nx, m.grp_tail + eo * 4, nra, m.cs);
                                     }
@@ -9441,6 +9530,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                         mmq_dt, m.grp_d, mmq_db, (int) N, kFF, m.Hh + r0 * kFF, kFF, dnb, ngx, (int) maxr,
                                         m.Dm + r0 * N, (int) N, m.cs);
                                     if (!ok1 || !ok2) { err = "prefill: the WMMA expert tiles could not launch"; return false; }
+                                    if (has_moe_down_lora) {
+                                        strata::kernels::LoraExpIdBatch b_ids{};
+                                        b_ids.count = ngx;
+                                        for (int bi = 0; bi < ngx; ++bi) b_ids.ids[bi] = order[j0 + (size_t) bi];
+                                        strata::kernels::lora_moe_down_add_grouped(
+                                            l, m.Hh + r0 * kFF, strata::kernels::LoraMoeHFmt::kF16, dnb, ngx, (int) nr,
+                                            0, b_ids, m.Dm + r0 * N, m.cs);
+                                    }
                                     return true;
                                 }
                                 if (direct) {
@@ -9474,6 +9571,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 dn.y_scale = mmq::fp4_activations(mmq_dt) ? m.Hscale : nullptr;
                                 if (direct) dn.tab = &td;
                                 m.mmq_ctx->run(dn, m.cs);
+                                if (has_moe_down_lora) {
+                                    strata::kernels::LoraExpIdBatch b_ids{};
+                                    b_ids.count = ngx;
+                                    for (int bi = 0; bi < ngx; ++bi) b_ids.ids[bi] = order[j0 + (size_t) bi];
+                                    strata::kernels::lora_moe_down_add_grouped(
+                                        l, m.H + r0 * kFF, strata::kernels::LoraMoeHFmt::kF32, dn.bounds, ngx, (int) nr,
+                                        0, b_ids, m.Dm + r0 * N, m.cs);
+                                }
                                 if (lay.native && lay.fmt[(size_t) l].tail_off)   // s_down: applied by the combine
                                     mmq::down_row_scales(m.row_sd + r0, dn.bounds, ngx, m.grp_tail, nr, m.cs);
                                 if (direct) {
@@ -9507,10 +9612,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 if (px.n == px_max) px_flush();
                                 return true;
                             }
-                            if (pf_piece() > 0 && !m.pp && on_cpu.empty())
+                            if (!has_moe_down_lora && pf_piece() > 0 && !m.pp && on_cpu.empty())
                                 return compute_pieces(j, blob_dev, slot, o0, ne);
                             // few rows: the quantized grouped kernels on the GGUF blob, no dequantize (fewrows.hpp)
-                            if (fr_env && !exl3_layer(l)) {
+                            if (!has_moe_down_lora && fr_env && !exl3_layer(l)) {
                                 if (fewrows_takes(fr_env, !use_mmq, lay.native, had_gu || had_d, ne)) {
                                     const auto& f = lay.fmt[(size_t) l];
                                     if (m.fr_rec == nullptr || m.fr_xq_rows < T) {
@@ -9543,7 +9648,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 }
                             }
                             static const int64_t gx_min = [] { const char* v = std::getenv("STRATA_PF_GU_EXACT_MINT"); return v ? (int64_t) std::atoll(v) : kGuExactMinT; }();   // (debug)
-                            const bool defer = m.gu_exact_ok && N == 2560 && ne >= std::max(gx_min, kGuExactMinT) && ne <= kGuExactMaxT &&
+                            const bool defer = !has_moe_down_lora && m.gu_exact_ok && N == 2560 && ne >= std::max(gx_min, kGuExactMinT) && ne <= kGuExactMaxT &&
                                                m.gemm.f16_on_rocblas(ne, 1280, N);
                             const bool side = defer && dq_sets() == 2;   // STRATA_PF_DQ_OVERLAP: on the dequant stream
                             const int q = defer ? DQ + (side ? m.dq_set : 0) * gu_exact_group() + gx.n : (int) (j % DQ);
@@ -9596,13 +9701,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             pt.mark(kPfGemmD, cs);
                             m.gemm.f16(m.Hh + o0 * kFF, m.dq_d[q], m.Dm + o0 * N, ne, N, kFF);
                             exl3_d_out(l, m.Dm + o0 * N, ne, m.dq_d[q], m.cs);
+                            if (has_moe_down_lora)
+                                strata::kernels::lora_moe_down_add_single(
+                                    l, e, m.Hh + o0 * kFF, strata::kernels::LoraMoeHFmt::kF16, (int) ne, m.Dm + o0 * N, m.cs);
                             return true;
                         };
 #if defined(STRATA_USE_HIP)
                         auto try_ex_mstream = [&](bool check_stage_of) -> bool {
                             static const bool ex_mstream_on = strata::core::r9700_pf_sub("STRATA_R9700_Q4_PF_EXACT_MSTREAM", true);
                             static const int ex_n = std::max(1, std::min(Impl::EX_STREAMS, strata::core::r9700_pf_sub_int("STRATA_R9700_Q4_PF_EXACT_STREAMS", 4)));
-                            if (!(strata::core::r9700_pf_exact() && ex_mstream_on && lay.native && !ws_layer &&
+                            if (!(strata::core::r9700_pf_exact() && ex_mstream_on && !has_moe_down_lora && lay.native && !ws_layer &&
                                   !fz_staged && !group_resident && !group_gather && !i8_l && !had_d &&
                                   !order.empty() && T >= 64 && m.host_res && m.cache))
                                 return false;
@@ -10757,6 +10865,7 @@ int64_t Prefill::lm_prepare(int64_t n, std::string& why, int64_t cap) {
     // The DFlash2 drafter's prompt taps it carries for one stage and one prompt (DF-08: lm_run taps a layer's completed output when the next layer starts)
     if (!tap_layers_.empty() && (split || !on_taps || tap_cap_ <= 0)) { why = "the DFlash2 drafter's prompt taps on a layer split"; return 0; }
     if (kva_config().on) { why = "STRATA_KVA is on"; return 0; }
+    if (strata::kernels::lora_adapter().loaded()) { why = "a LoRA adapter is loaded"; return 0; }
     if (stop_at_chunk) { why = "a batch read that yields at chunk boundaries"; return 0; }
     if (force_chunk_ > 0) { why = "a --prefill-pipe plan sets the chunks of this read"; return 0; }   // (left set for run_impl)
 #if STRATA_EXPERT_NIBBLE_BUILT   // the 4-bit expert slots (STRATA_EXPERT_NIBBLE) are gathered for MMQ only by run_impl

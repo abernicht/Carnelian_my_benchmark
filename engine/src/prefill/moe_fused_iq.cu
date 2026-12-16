@@ -3818,9 +3818,10 @@ void quantize_act_native(const float* x, int64_t rows, int64_t cols, void* xa, v
 // The down rows as FP16 (opt-in per call: the prompt path asks, STRATA_PF_DM16): dm_f16_used() tells which form the last call wrote.
 // Per host thread, like g_rot_* below: on a layer split each stage reads its chunks on a thread of its own, at the same time as the
 // others (prefill.cpp run_impl hands the next stage its chunk and goes on), and asks, launches and reads back on that thread.
-static thread_local bool g_dm16_want = false, g_dm16_used = false;
+static thread_local bool g_dm16_want = false, g_dm16_used = false, g_ha_f16_used = false;
 void want_dm_f16(bool on) { g_dm16_want = on; }
 bool dm_f16_used() { return g_dm16_used; }
+bool ha_is_f16_used() { return g_ha_f16_used; }
 
 // STRATA_PF_P1A=1 (gfx1151, HIP; a default on Windows gfx1151, arch_defaults.cpp): the Q4_K gate/up + Q5_1 down layers on moe_p1a.cu's kernels (F16 activations from the
 // layer's FP16 input rows, F16 H, FP16 down rows); STRATA_PF_P1A_L2=1 adds the Q5_K gate/up and Q8_0 down layers.  Taken per call only
@@ -3914,6 +3915,7 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
                     const int32_t* src, void* ha, float* dm, void* stream) {
     g_dm16_used = false;
     g_p1a_used = false;
+    g_ha_f16_used = false;
     if (b.e1 <= b.e0 || n <= 0) return;
     const DevInfo& d = dev_info();
 #if !defined(__HIPCC__)
@@ -3949,6 +3951,7 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
             p1a::down(b, g, tb.ts, tb.tiles, tb.off, tiles, ha, dm, s);
             g_dm16_used = true;
             g_p1a_used = true;
+            g_ha_f16_used = true;
             ck(cudaGetLastError(), "experts_native (P1A)");
             return;
         }
@@ -4013,6 +4016,7 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
                 (strata::core::r9700_pf_fast() && strata::core::r9700_pf_sub("STRATA_R9700_Q4_PF_EXACT_UNPACK", false));
             const bool d16_h = g_dm16_want && !exact_moe;
             g_dm16_used = d16_h;
+            g_ha_f16_used = true;
             static const bool bk32_on = strata::core::r9700_pf_sub("STRATA_R9700_Q4_PF_H12P_BK32", true);
             static const bool t64_on = strata::core::r9700_pf_sub("STRATA_R9700_Q4_PF_H12P_T64", false);
             static const bool dirb_on = strata::core::r9700_pf_sub("STRATA_R9700_Q4_PF_H12P_DIRB", false);
@@ -4088,6 +4092,7 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
             _Float16* h16 = (_Float16*) ha;
             const bool d16_h = g_dm16_want;
             g_dm16_used = d16_h;
+            g_ha_f16_used = true;
 #define STRATA_NH_GU(T) native_h11p_kernel<T, true, false><<<(unsigned) std::min<int64_t>(gp_gu_items, (int64_t) d.sms * nh_blocks_wgp<T, true, false>()), NW_THREADS, 0, s>>>(b, g, tb, x16, src, h16, nullptr)
             switch (g.gu_type) {
                 case T_IQ2_XXS: STRATA_NH_GU(T_IQ2_XXS); break;
@@ -4441,6 +4446,7 @@ bool native_wide() { const DevInfo& d = dev_info(); return d.occ_nt > 0 || d.ws;
 void experts_native(const WideBatch& b, const NativeGeom& g, int n_expert, int64_t n, const void* scratch, const void* xa,
                     const int32_t* src, void* ha, float* dm, void* stream) {
     g_dm16_used = false;
+    g_ha_f16_used = false;
     if (b.e1 <= b.e0 || n <= 0) return;
     const DevInfo& d = dev_info();
 #if !defined(__HIPCC__)

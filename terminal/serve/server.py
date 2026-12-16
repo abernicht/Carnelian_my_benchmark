@@ -3978,6 +3978,73 @@ def loop_think_id_args(cfg: dict, exe: str | None, tok) -> list[str]:
     return out
 
 
+def lora_args(cfg: dict, existing_args: list[str]) -> list[str]:
+    """Translate config keys ``lora`` / ``loras`` / ``lora_scale`` into engine ``--lora`` / ``--lora-scale`` flags.
+
+    ``lora`` or ``loras`` may be a single string ``"PATH[:SCALE]"``, a dict ``{"path": ..., "scale": ...}``,
+    or a list of strings/dicts for multi-LoRA stacking. Relative paths are resolved against ``cfg["cwd"]`` when set.
+    """
+    raw_items: list = []
+    for key in ("lora", "loras"):
+        val = cfg.get(key)
+        if val is None:
+            continue
+        if isinstance(val, (str, dict)):
+            raw_items.append(val)
+        elif isinstance(val, list):
+            raw_items.extend(val)
+        else:
+            raise ValueError(f'"{key}" must be a path string, object, or list of adapters, not {val!r}')
+    cwd = cfg.get("cwd") or ""
+
+    def _resolve_path(p: str) -> str:
+        if cwd and not os.path.isabs(p):
+            return os.path.abspath(os.path.join(cwd, p))
+        return p
+
+    out: list[str] = []
+    for item in raw_items:
+        if isinstance(item, str):
+            s = item.strip()
+            if not s:
+                continue
+            # If the raw string does not exist as-is and ends with ":<float>", split path and scale so
+            # relative paths can be resolved without losing the scale suffix.
+            if not os.path.exists(s) and ":" in s:
+                head, tail = s.rsplit(":", 1)
+                if head and not (len(head) == 1 and head.isalpha()):
+                    try:
+                        sc = float(tail)
+                    except ValueError:
+                        sc = None
+                    if sc is not None and math.isfinite(sc):
+                        out.extend(["--lora", f"{_resolve_path(head)}:{tail}"])
+                        continue
+            out.extend(["--lora", _resolve_path(s)])
+        elif isinstance(item, dict):
+            p = item.get("path")
+            if not isinstance(p, str) or not p.strip():
+                raise ValueError(f'"lora" entry dict must have a non-empty "path" string, got {item!r}')
+            rp = _resolve_path(p.strip())
+            if "scale" in item and item["scale"] is not None:
+                sc = item["scale"]
+                if isinstance(sc, bool) or not isinstance(sc, (int, float)) or not math.isfinite(sc):
+                    raise ValueError(f'"lora" entry "scale" must be a finite number, got {sc!r}')
+                out.extend(["--lora", f"{rp}:{float(sc):g}"])
+            else:
+                out.extend(["--lora", rp])
+        else:
+            raise ValueError(f'"lora" list entries must be strings or objects, not {item!r}')
+
+    lscale = cfg.get("lora_scale")
+    if lscale is not None:
+        if isinstance(lscale, bool) or not isinstance(lscale, (int, float)) or not math.isfinite(lscale):
+            raise ValueError(f'"lora_scale" must be a finite number, not {lscale!r}')
+        if "--lora-scale" not in existing_args:
+            out.extend(["--lora-scale", f"{float(lscale):g}"])
+    return out
+
+
 def apply_ready_timeout(cfg: dict) -> None:
     """The config's "engine_ready_s": how long a start may take before READY (default ENGINE_READY_S, 900).  A model of 300+ GB read
     from a slow disk needs more.  ValueError for anything but a number > 0."""
@@ -4168,6 +4235,7 @@ def engine_args(cfg: dict, exe: str | None = None, *, announce: bool = True) -> 
             args += ["--vram-segment-mib", str(seg)]
     args += parallel_args(cfg, args)
     args += pool_cores_args(cfg, args)
+    args += lora_args(cfg, args)
     # Older engines and the SYCL engine can use the prompt cache but do not understand this checkpoint policy.
     if "--prompt-cache-spread" in args and binary and engine_has_text(binary, b"--prompt-cache-spread") is False:
         args = [arg for arg in args if arg != "--prompt-cache-spread"]
@@ -10026,6 +10094,11 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
                     help="looped adapter (opt-in): automatically run non-thinking requests (enable_thinking=false) with "
                          "stock single-pass (loop_passes=1) unless the request explicitly sets loop_passes "
                          "(also \"loop_direct_t1\": true in the config)")
+    ap.add_argument("--lora", action="append", default=None, metavar="PATH[:SCALE]",
+                    help="stackable PEFT dir/.safetensors or llama.cpp .gguf LoRA adapter (repeatable; optional :SCALE; "
+                         "also \"lora\" / \"loras\" in the config)")
+    ap.add_argument("--lora-scale", type=float, default=None, metavar="FLOAT",
+                    help="global scale multiplier applied to all --lora adapters (default 1.0; also \"lora_scale\" in the config)")
     launch_args = list(sys.argv[1:] if argv is None else argv)
     a = ap.parse_args(launch_args)
     if a.engine == "strata" and (_rt := rttime_limit_note()):   # #3238: say it before the first unexplained -9
@@ -10093,6 +10166,18 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
         if parallel_flag_conflicts(cfg):
             ap.error("--parallel conflicts with an explicit --batch/--slots in the saved engine args")
         cfg["parallel"] = a.parallel
+    if a.lora:
+        existing_loras = cfg.get("loras")
+        if existing_loras is None:
+            cfg["loras"] = list(a.lora)
+        elif isinstance(existing_loras, list):
+            cfg["loras"] = list(existing_loras) + list(a.lora)
+        else:
+            cfg["loras"] = [existing_loras, *a.lora]
+    if a.lora_scale is not None:
+        if not math.isfinite(a.lora_scale):
+            ap.error("--lora-scale must be a finite number")
+        cfg["lora_scale"] = a.lora_scale
     if a.batch_groups is not None:
         if a.batch_groups != "auto" and (not a.batch_groups.isdecimal() or int(a.batch_groups) < 1):
             ap.error("--batch-groups must be auto or a positive integer")

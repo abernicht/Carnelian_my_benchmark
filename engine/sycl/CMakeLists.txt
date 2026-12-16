@@ -344,6 +344,7 @@ set(_kernel_files "")
 foreach(k IN LISTS _kernel_cu)
   list(APPEND _kernel_files src/kernels/cuda/${k}.cu)
 endforeach()
+list(APPEND _kernel_files src/core/lora_loader.cpp src/kernels/lora_adapter_stub.cpp)
 if(STRATA_WITH_LOOP_BUILD)   # q4_lite only: the generic engine sources name the loop adapter entry points
   list(APPEND _kernel_files src/kernels/loop_adapter_stub.cpp)
 endif()
